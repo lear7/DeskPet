@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Desk Pet</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+  <body>
+    <div id="app">
+      <div id="bubble" hidden></div>
+      <canvas id="pet-canvas" aria-label="桌面宠物"></canvas>
+      <div id="hud">
+        <div class="menu" role="menu">
+          <button id="talk-btn" type="button" title="按住说话">说</button>
+          <button id="chat-btn" type="button" title="聊聊">聊</button>
+        </div>
+      </div>
+      <div id="ctx-menu" hidden>
+        <button type="button" data-action="settings">设置</button>
+        <button type="button" data-action="quit">退出</button>
+      </div>
+    </div>
+  </body>
+</html>

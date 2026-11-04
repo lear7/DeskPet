@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Desk Pet 设置</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #12141a;
+        color: #e8eaed;
+        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+    </style>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/settings.ts" defer></script>
+  </head>
+  <body class="settings-body">
+    <div id="settings-root" class="settings">
+      <h1>Desk Pet 设置</h1>
+      <p class="sub">改完立刻生效。选个主题，或自己调颜色和形状。</p>
+
+      <div class="field">
+        <label>内置主题</label>
+        <div id="themeGrid" class="theme-grid" role="listbox" aria-label="内置主题"></div>
+      </div>
+
+      <div class="field">
+        <label>身体颜色</label>
+        <div class="swatch-row" id="bodySwatches"></div>
+        <input id="bodyColor" type="color" />
+      </div>
+
+      <div class="field">
+        <label>眼睛颜色</label>
+        <div class="swatch-row" id="eyeSwatches"></div>
+        <input id="eyeColor" type="color" />
+      </div>
+
+      <div class="field">
+        <label for="shape">形状</label>
+        <select id="shape">
+          <option value="squircle">圆角方</option>
+          <option value="circle">圆</option>
+          <option value="oval">椭圆</option>
+          <option value="capsule">胶囊</option>
+          <option value="teardrop">水滴</option>
+          <option value="hexagon">六边</option>
+          <option value="diamond">菱形</option>
+          <option value="heart">爱心</option>
+          <option value="star">星星</option>
+          <option value="bot">方块机器人</option>
+          <option value="bean">豆子</option>
+          <option value="cloud">云朵</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="scale">大小 <span id="scaleVal"></span></label>
+        <input id="scale" type="range" min="0.7" max="1.4" step="0.05" />
+      </div>
+
+      <div class="field">
+        <label for="opacity">透明度 <span id="opacityVal"></span></label>
+        <input id="opacity" type="range" min="0.5" max="1" step="0.02" />
+      </div>
+
+      <div class="field">
+        <label class="check">
+          <input id="showMouth" type="checkbox" />
+          显示嘴巴
+        </label>
+      </div>
+
+      <div class="field">
+        <label for="childName">孩子昵称（打招呼用）</label>
+        <input id="childName" type="text" maxlength="12" placeholder="宝贝" />
+      </div>
+
+      <div class="field">
+        <label for="mimicPitch">学我说话 · 变声调 <span id="pitchVal"></span></label>
+        <input id="mimicPitch" type="range" min="1.1" max="1.9" step="0.05" />
+        <p class="hint-inline">越大越像「汤姆猫」怪声</p>
+      </div>
+
+      <div class="actions">
+        <button class="ghost" id="reset" type="button">恢复默认</button>
+        <button class="primary" id="close" type="button">完成</button>
+      </div>
+    </div>
+  </body>
+</html>
