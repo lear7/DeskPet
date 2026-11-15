@@ -13,9 +13,22 @@
       <canvas id="pet-canvas" aria-label="桌面宠物"></canvas>
       <div id="hud">
         <div class="menu" role="menu">
-          <button id="talk-btn" type="button" title="按住说话">说</button>
-          <button id="chat-btn" type="button" title="聊聊">聊</button>
+          <button id="talk-btn" type="button" title="学说话开关">听</button>
+          <button id="chat-btn" type="button" title="点一下持续对话，按住说话">说</button>
+          <button id="kbd-btn" type="button" title="打字聊天">键</button>
         </div>
+      </div>
+      <div id="chat-bar" hidden>
+        <input
+          id="chat-input"
+          type="text"
+          maxlength="200"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="想对我说什么…"
+        />
+        <button id="chat-send" type="button" title="发送">发</button>
+        <button id="chat-close" type="button" title="关闭">×</button>
       </div>
       <div id="ctx-menu" hidden>
         <button type="button" data-action="settings">设置</button>

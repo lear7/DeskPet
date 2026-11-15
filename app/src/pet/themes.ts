@@ -8,128 +8,54 @@ export interface PetTheme {
   shape: PetShape;
 }
 
-/** 10 curated looks: body + eye + shape. */
+/** Grok Bot 调色板：高饱和纯色，白色眼睛。 */
+export const PALETTE = {
+  blue: "#1D8CFF",
+  orange: "#FF6A13",
+  teal: "#12B5A5",
+  red: "#FF2D55",
+  pink: "#FF3FA4",
+  purple: "#8B5CF6",
+  amber: "#FF9F0A",
+  brown: "#8E5A32",
+  black: "#111111",
+  green: "#22C55E",
+  grey: "#8E8E93",
+  indigo: "#5B5CF0",
+} as const;
+
+const WHITE = "#FFFFFF";
+
 export const BUILTIN_THEMES: PetTheme[] = [
-  {
-    id: "midnight",
-    name: "午夜青",
-    bodyColor: "#1A1A1E",
-    eyeColor: "#4FC3F7",
-    shape: "squircle",
-  },
-  {
-    id: "sakura",
-    name: "樱花粉",
-    bodyColor: "#F8BBD9",
-    eyeColor: "#E91E63",
-    shape: "heart",
-  },
-  {
-    id: "mint",
-    name: "薄荷绿",
-    bodyColor: "#00695C",
-    eyeColor: "#69F0AE",
-    shape: "bean",
-  },
-  {
-    id: "sunset",
-    name: "日落橙",
-    bodyColor: "#EF6C00",
-    eyeColor: "#FFE082",
-    shape: "teardrop",
-  },
-  {
-    id: "nebula",
-    name: "星空紫",
-    bodyColor: "#4527A0",
-    eyeColor: "#EA80FC",
-    shape: "star",
-  },
-  {
-    id: "sky",
-    name: "晴空蓝",
-    bodyColor: "#0288D1",
-    eyeColor: "#E1F5FE",
-    shape: "cloud",
-  },
-  {
-    id: "graphite",
-    name: "石墨灰",
-    bodyColor: "#37474F",
-    eyeColor: "#80CBC4",
-    shape: "bot",
-  },
-  {
-    id: "lemon",
-    name: "柠檬黄",
-    bodyColor: "#FDD835",
-    eyeColor: "#212121",
-    shape: "circle",
-  },
-  {
-    id: "coral",
-    name: "珊瑚红",
-    bodyColor: "#C62828",
-    eyeColor: "#FFCDD2",
-    shape: "diamond",
-  },
-  {
-    id: "cream",
-    name: "奶油豆",
-    bodyColor: "#FFE0B2",
-    eyeColor: "#FF6F00",
-    shape: "oval",
-  },
+  { id: "bubble", name: "蓝泡泡", bodyColor: PALETTE.blue, eyeColor: WHITE, shape: "circle" },
+  { id: "tangerine", name: "橘团子", bodyColor: PALETTE.orange, eyeColor: WHITE, shape: "blob" },
+  { id: "mint", name: "青方方", bodyColor: PALETTE.teal, eyeColor: WHITE, shape: "squircle" },
+  { id: "cherry", name: "红胶囊", bodyColor: PALETTE.red, eyeColor: WHITE, shape: "pill" },
+  { id: "candy", name: "粉三角", bodyColor: PALETTE.pink, eyeColor: WHITE, shape: "triangle" },
+  { id: "grape", name: "紫六边", bodyColor: PALETTE.purple, eyeColor: WHITE, shape: "hexagon" },
+  { id: "honey", name: "琥珀云", bodyColor: PALETTE.amber, eyeColor: WHITE, shape: "cloud" },
+  { id: "cocoa", name: "棕水滴", bodyColor: PALETTE.brown, eyeColor: WHITE, shape: "teardrop" },
+  { id: "night", name: "黑球球", bodyColor: PALETTE.black, eyeColor: WHITE, shape: "circle" },
+  { id: "leaf", name: "绿椭圆", bodyColor: PALETTE.green, eyeColor: WHITE, shape: "oval" },
+  { id: "mist", name: "灰雨滴", bodyColor: PALETTE.grey, eyeColor: WHITE, shape: "teardrop" },
+  { id: "dusk", name: "靛蓝方", bodyColor: PALETTE.indigo, eyeColor: WHITE, shape: "squircle" },
 ];
 
-/** Material-ish body swatches (richer / darker friendly). */
-export const BODY_SWATCHES = [
-  "#212121",
-  "#37474F",
-  "#5D4037",
-  "#C62828",
-  "#AD1457",
-  "#6A1B9A",
-  "#4527A0",
-  "#283593",
-  "#1565C0",
-  "#0277BD",
-  "#00838F",
-  "#00695C",
-  "#2E7D32",
-  "#F9A825",
-  "#EF6C00",
-  "#F8BBD9",
-  "#FFE0B2",
-  "#E0E0E0",
-] as const;
+export const BODY_SWATCHES: readonly string[] = Object.values(PALETTE);
 
-/** Material-ish eye / accent swatches (bright). */
+/** 眼睛颜色：默认纯白，其余是浅色/深色备选。 */
 export const EYE_SWATCHES = [
   "#FFFFFF",
-  "#FFEB3B",
-  "#FFC107",
-  "#FF9800",
-  "#FF5722",
-  "#F44336",
-  "#E91E63",
-  "#EA80FC",
-  "#7C4DFF",
-  "#3D5AFE",
-  "#2196F3",
-  "#4FC3F7",
-  "#00E5FF",
-  "#1DE9B6",
-  "#69F0AE",
-  "#B2FF59",
-  "#80CBC4",
-  "#FFCDD2",
+  "#FFF3C4",
+  "#FFD9EC",
+  "#D8F0FF",
+  "#DFF8E6",
+  "#FFE08A",
+  "#111111",
+  "#1D8CFF",
 ] as const;
 
-export function applyTheme(
-  cfg: PetConfig,
-  theme: PetTheme,
-): PetConfig {
+export function applyTheme(cfg: PetConfig, theme: PetTheme): PetConfig {
   return {
     ...cfg,
     bodyColor: theme.bodyColor,
