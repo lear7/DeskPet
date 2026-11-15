@@ -1,10 +1,15 @@
 import {
   DEFAULT_CONFIG,
+  IDLE_ACTIVITY_OPTIONS,
   loadConfigAsync,
   saveConfigAsync,
+  SHAPE_OPTIONS,
+  type IdleActivity,
   type PetConfig,
   type PetShape,
 } from "./pet/config";
+import { mountLlmPanel } from "./llm/settingsPanel";
+import { drawPetPreview } from "./pet/renderer";
 import {
   applyTheme,
   BODY_SWATCHES,
@@ -17,34 +22,76 @@ function $(id: string) {
   return document.getElementById(id) as HTMLInputElement;
 }
 
+/** 当前完整配置：保留表单里没有的字段（例如后续步骤加的大模型配置）。 */
+let current: PetConfig = { ...DEFAULT_CONFIG };
+
+function fillSelect(
+  id: string,
+  options: readonly { value: string; label: string }[],
+) {
+  const sel = document.getElementById(id) as HTMLSelectElement | null;
+  if (!sel) return;
+  sel.innerHTML = "";
+  for (const o of options) {
+    const opt = document.createElement("option");
+    opt.value = o.value;
+    opt.textContent = o.label;
+    sel.appendChild(opt);
+  }
+}
+
+function sleepLabel(min: number): string {
+  return min <= 0 ? "不睡" : `${min} 分钟`;
+}
+
+function updateLabels(cfg: PetConfig) {
+  document.getElementById("scaleVal")!.textContent = cfg.scale.toFixed(2);
+  document.getElementById("opacityVal")!.textContent =
+    Math.round(cfg.opacity * 100) + "%";
+  document.getElementById("pitchVal")!.textContent = cfg.mimicPitch.toFixed(2);
+  document.getElementById("sleepVal")!.textContent = sleepLabel(
+    cfg.sleepAfterMin,
+  );
+}
+
+function drawLivePreview(cfg: PetConfig) {
+  const c = document.getElementById("livePreview") as HTMLCanvasElement | null;
+  if (c) drawPetPreview(c, cfg);
+}
+
 function applyToForm(cfg: PetConfig) {
+  current = cfg;
   $("bodyColor").value = cfg.bodyColor;
   $("eyeColor").value = cfg.eyeColor;
   ($("shape") as unknown as HTMLSelectElement).value = cfg.shape;
   $("scale").value = String(cfg.scale);
   $("opacity").value = String(cfg.opacity);
-  ($("showMouth") as HTMLInputElement).checked = cfg.showMouth;
   $("childName").value = cfg.childName;
   $("mimicPitch").value = String(cfg.mimicPitch);
-  document.getElementById("scaleVal")!.textContent = cfg.scale.toFixed(2);
-  document.getElementById("opacityVal")!.textContent =
-    Math.round(cfg.opacity * 100) + "%";
-  document.getElementById("pitchVal")!.textContent = cfg.mimicPitch.toFixed(2);
+  ($("idleActivity") as unknown as HTMLSelectElement).value = cfg.idleActivity;
+  $("sleepAfterMin").value = String(cfg.sleepAfterMin);
+  $("followCursor").checked = cfg.followCursor;
+  updateLabels(cfg);
   syncThemeSelection(cfg);
   syncSwatchActive("bodySwatches", cfg.bodyColor);
   syncSwatchActive("eyeSwatches", cfg.eyeColor);
+  drawLivePreview(cfg);
 }
 
 function readForm(): PetConfig {
   return {
+    ...current,
     bodyColor: $("bodyColor").value,
     eyeColor: $("eyeColor").value,
     shape: ($("shape") as unknown as HTMLSelectElement).value as PetShape,
     scale: Number($("scale").value),
     opacity: Number($("opacity").value),
-    showMouth: ($("showMouth") as HTMLInputElement).checked,
     childName: $("childName").value.trim() || "宝贝",
     mimicPitch: Number($("mimicPitch").value),
+    idleActivity: ($("idleActivity") as unknown as HTMLSelectElement)
+      .value as IdleActivity,
+    sleepAfterMin: Number($("sleepAfterMin").value),
+    followCursor: $("followCursor").checked,
   };
 }
 
@@ -77,10 +124,18 @@ function renderThemes(onPick: (cfg: PetConfig) => void) {
     btn.className = "theme-card";
     btn.dataset.themeId = theme.id;
     btn.title = theme.name;
-    btn.innerHTML = `
-      <span class="theme-preview" style="--body:${theme.bodyColor};--eye:${theme.eyeColor}"></span>
-      <span class="theme-name">${theme.name}</span>
-    `;
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "theme-preview";
+    canvas.width = 48;
+    canvas.height = 48;
+    const name = document.createElement("span");
+    name.className = "theme-name";
+    name.textContent = theme.name;
+    btn.append(canvas, name);
+
+    drawPetPreview(canvas, applyTheme(DEFAULT_CONFIG, theme));
+
     btn.addEventListener("click", () => {
       const next = applyTheme(readForm(), theme);
       applyToForm(next);
@@ -123,15 +178,17 @@ async function bind() {
   }
   root.hidden = false;
 
+  fillSelect("shape", SHAPE_OPTIONS);
+  fillSelect("idleActivity", IDLE_ACTIVITY_OPTIONS);
+
   const persist = () => {
     const cfg = readForm();
-    document.getElementById("scaleVal")!.textContent = cfg.scale.toFixed(2);
-    document.getElementById("opacityVal")!.textContent =
-      Math.round(cfg.opacity * 100) + "%";
-    document.getElementById("pitchVal")!.textContent = cfg.mimicPitch.toFixed(2);
+    current = cfg;
+    updateLabels(cfg);
     syncThemeSelection(cfg);
     syncSwatchActive("bodySwatches", cfg.bodyColor);
     syncSwatchActive("eyeSwatches", cfg.eyeColor);
+    drawLivePreview(cfg);
     void saveConfigAsync(cfg);
   };
 
@@ -154,18 +211,22 @@ async function bind() {
     "shape",
     "scale",
     "opacity",
-    "showMouth",
     "childName",
     "mimicPitch",
+    "idleActivity",
+    "sleepAfterMin",
+    "followCursor",
   ]) {
     $(id).addEventListener("input", persist);
     $(id).addEventListener("change", persist);
   }
 
+  const llmBody = document.getElementById("llmBody");
+  if (llmBody) void mountLlmPanel(llmBody);
+
   document.getElementById("reset")!.addEventListener("click", () => {
-    void saveConfigAsync({ ...DEFAULT_CONFIG }).then(() =>
-      applyToForm(DEFAULT_CONFIG),
-    );
+    const next = { ...current, ...DEFAULT_CONFIG };
+    void saveConfigAsync(next).then(() => applyToForm(next));
   });
 
   document.getElementById("close")!.addEventListener("click", async () => {

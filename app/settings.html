@@ -8,7 +8,7 @@
       html,
       body {
         margin: 0;
-        background: #12141a;
+        background: #14161c;
         color: #e8eaed;
         font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
       }
@@ -18,71 +18,96 @@
   </head>
   <body class="settings-body">
     <div id="settings-root" class="settings">
-      <h1>Desk Pet 设置</h1>
-      <p class="sub">改完立刻生效。选个主题，或自己调颜色和形状。</p>
+      <header class="settings-head">
+        <div class="settings-head-text">
+          <h1>Desk Pet</h1>
+          <p class="sub">点主题立刻换装。高级项收进下面。</p>
+        </div>
+        <canvas id="livePreview" class="live-preview" width="64" height="64" aria-label="当前形象预览"></canvas>
+      </header>
 
-      <div class="field">
-        <label>内置主题</label>
+      <section class="field">
+        <label>主题</label>
         <div id="themeGrid" class="theme-grid" role="listbox" aria-label="内置主题"></div>
-      </div>
+      </section>
 
-      <div class="field">
-        <label>身体颜色</label>
-        <div class="swatch-row" id="bodySwatches"></div>
-        <input id="bodyColor" type="color" />
-      </div>
+      <details class="panel" id="panelLook">
+        <summary>外观</summary>
+        <div class="panel-body">
+          <div class="field">
+            <label for="shape">形状</label>
+            <select id="shape"></select>
+          </div>
 
-      <div class="field">
-        <label>眼睛颜色</label>
-        <div class="swatch-row" id="eyeSwatches"></div>
-        <input id="eyeColor" type="color" />
-      </div>
+          <div class="row2">
+            <div class="field">
+              <label for="scale">大小 <span id="scaleVal"></span></label>
+              <input id="scale" type="range" min="0.7" max="1.4" step="0.05" />
+            </div>
+            <div class="field">
+              <label for="opacity">透明度 <span id="opacityVal"></span></label>
+              <input id="opacity" type="range" min="0.5" max="1" step="0.02" />
+            </div>
+          </div>
 
-      <div class="field">
-        <label for="shape">形状</label>
-        <select id="shape">
-          <option value="squircle">圆角方</option>
-          <option value="circle">圆</option>
-          <option value="oval">椭圆</option>
-          <option value="capsule">胶囊</option>
-          <option value="teardrop">水滴</option>
-          <option value="hexagon">六边</option>
-          <option value="diamond">菱形</option>
-          <option value="heart">爱心</option>
-          <option value="star">星星</option>
-          <option value="bot">方块机器人</option>
-          <option value="bean">豆子</option>
-          <option value="cloud">云朵</option>
-        </select>
-      </div>
+          <details class="panel nested" id="panelColors">
+            <summary>自定义颜色</summary>
+            <div class="panel-body">
+              <div class="field">
+                <label>身体</label>
+                <div class="swatch-row" id="bodySwatches"></div>
+                <input id="bodyColor" type="color" />
+              </div>
+              <div class="field">
+                <label>眼睛</label>
+                <div class="swatch-row" id="eyeSwatches"></div>
+                <input id="eyeColor" type="color" />
+              </div>
+            </div>
+          </details>
+        </div>
+      </details>
 
-      <div class="field">
-        <label for="scale">大小 <span id="scaleVal"></span></label>
-        <input id="scale" type="range" min="0.7" max="1.4" step="0.05" />
-      </div>
+      <details class="panel" id="panelMotion">
+        <summary>动作</summary>
+        <div class="panel-body">
+          <div class="field">
+            <label for="idleActivity">闲置小动作</label>
+            <select id="idleActivity"></select>
+            <p class="hint-inline">张望、伸懒腰、哼歌、小跳……频率可调</p>
+          </div>
+          <div class="field">
+            <label for="sleepAfterMin">多久没人理就睡着 <span id="sleepVal"></span></label>
+            <input id="sleepAfterMin" type="range" min="0" max="30" step="1" />
+          </div>
+          <div class="field">
+            <label class="check">
+              <input id="followCursor" type="checkbox" />
+              眼睛跟着鼠标看
+            </label>
+          </div>
+        </div>
+      </details>
 
-      <div class="field">
-        <label for="opacity">透明度 <span id="opacityVal"></span></label>
-        <input id="opacity" type="range" min="0.5" max="1" step="0.02" />
-      </div>
+      <details class="panel" id="panelPlay">
+        <summary>互动</summary>
+        <div class="panel-body">
+          <div class="field">
+            <label for="childName">孩子昵称</label>
+            <input id="childName" type="text" maxlength="12" placeholder="宝贝" />
+          </div>
+          <div class="field">
+            <label for="mimicPitch">学我说话 · 变声调 <span id="pitchVal"></span></label>
+            <input id="mimicPitch" type="range" min="1.1" max="1.9" step="0.05" />
+            <p class="hint-inline">略高更像卡通声，太高会刺耳</p>
+          </div>
+        </div>
+      </details>
 
-      <div class="field">
-        <label class="check">
-          <input id="showMouth" type="checkbox" />
-          显示嘴巴
-        </label>
-      </div>
-
-      <div class="field">
-        <label for="childName">孩子昵称（打招呼用）</label>
-        <input id="childName" type="text" maxlength="12" placeholder="宝贝" />
-      </div>
-
-      <div class="field">
-        <label for="mimicPitch">学我说话 · 变声调 <span id="pitchVal"></span></label>
-        <input id="mimicPitch" type="range" min="1.1" max="1.9" step="0.05" />
-        <p class="hint-inline">越大越像「汤姆猫」怪声</p>
-      </div>
+      <details class="panel" id="panelLlm">
+        <summary>大模型</summary>
+        <div class="panel-body" id="llmBody"></div>
+      </details>
 
       <div class="actions">
         <button class="ghost" id="reset" type="button">恢复默认</button>

@@ -1,4 +1,8 @@
+mod hit;
+mod llm;
+
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
 use tauri::{
@@ -17,39 +21,6 @@ enum AppMode {
 #[derive(Clone, Serialize)]
 struct ModeChanged {
     mode: AppMode,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PetConfig {
-    body_color: String,
-    eye_color: String,
-    scale: f64,
-    shape: String,
-    opacity: f64,
-    show_mouth: bool,
-    child_name: String,
-    #[serde(default = "default_mimic_pitch")]
-    mimic_pitch: f64,
-}
-
-fn default_mimic_pitch() -> f64 {
-    1.45
-}
-
-impl Default for PetConfig {
-    fn default() -> Self {
-        Self {
-            body_color: "#1a1a1e".into(),
-            eye_color: "#7dd3fc".into(),
-            scale: 1.0,
-            shape: "squircle".into(),
-            opacity: 0.96,
-            show_mouth: true,
-            child_name: "宝贝".into(),
-            mimic_pitch: 1.45,
-        }
-    }
 }
 
 fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -71,8 +42,9 @@ fn place_on_work_area(win: &tauri::WebviewWindow, mode: &AppMode) {
     let pos = monitor.position();
     let margin = (96.0 * scale) as i32;
     let (lw, lh) = match mode {
-        AppMode::Work => (160.0, 200.0),
-        AppMode::Play => (320.0, 440.0),
+        // 紧凑窗口：身体几乎撑满，顶部只留薄气泡边，底部菜单与阴影分开
+        AppMode::Work => (118.0, 132.0),
+        AppMode::Play => (200.0, 236.0),
     };
     let w = (lw * scale) as i32;
     let h = (lh * scale) as i32;
@@ -109,12 +81,12 @@ fn emit_mode(app: &AppHandle, mode: AppMode) {
     if let Some(win) = app.get_webview_window("main") {
         match mode {
             AppMode::Work => {
-                // Click-through: tray is the only way back to play.
-                let _ = win.set_ignore_cursor_events(true);
+                // Click-through until the frontend reports the pet bbox.
+                app.state::<hit::HitState>().reset(false);
                 place_on_work_area(&win, &AppMode::Work);
             }
             AppMode::Play => {
-                let _ = win.set_ignore_cursor_events(false);
+                app.state::<hit::HitState>().reset(true);
                 place_on_work_area(&win, &AppMode::Play);
                 let _ = win.set_focus();
             }
@@ -139,8 +111,9 @@ fn open_settings(app: &AppHandle) {
             WebviewUrl::App("settings.html".into()),
         )
         .title("Desk Pet 设置")
-        .inner_size(420.0, 720.0)
-        .resizable(false)
+        .inner_size(460.0, 700.0)
+        .resizable(true)
+        .min_inner_size(380.0, 480.0)
         .center()
         .always_on_top(true)
         .visible(true)
@@ -164,10 +137,7 @@ async fn set_mode(app: AppHandle, mode: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn set_click_through(app: AppHandle, enabled: bool) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("main") {
-        win.set_ignore_cursor_events(enabled)
-            .map_err(|e| e.to_string())?;
-    }
+    app.state::<hit::HitState>().reset(!enabled);
     Ok(())
 }
 
@@ -183,17 +153,20 @@ async fn quit_app(app: AppHandle) {
 }
 
 #[tauri::command]
-async fn load_pet_config(app: AppHandle) -> Result<PetConfig, String> {
+async fn load_pet_config(app: AppHandle) -> Result<Value, String> {
     let path = config_path(&app)?;
     if !path.exists() {
-        return Ok(PetConfig::default());
+        return Ok(json!({}));
     }
     let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn save_pet_config(app: AppHandle, config: PetConfig) -> Result<(), String> {
+async fn save_pet_config(app: AppHandle, config: Value) -> Result<(), String> {
+    if !config.is_object() {
+        return Err("配置必须是对象".into());
+    }
     let path = config_path(&app)?;
     let raw = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     fs::write(&path, raw).map_err(|e| e.to_string())?;
@@ -201,17 +174,66 @@ async fn save_pet_config(app: AppHandle, config: PetConfig) -> Result<(), String
     Ok(())
 }
 
+/// Resize the main window keeping its bottom-center fixed, clamped to the monitor.
+#[tauri::command]
+async fn resize_main(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+    if !(width.is_finite() && height.is_finite()) || width < 1.0 || height < 1.0 {
+        return Err("无效的窗口尺寸".into());
+    }
+    let (width, height) = (width.min(4000.0), height.min(4000.0));
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
+    let scale = win.scale_factor().map_err(|e| e.to_string())?;
+    let pos = win.outer_position().map_err(|e| e.to_string())?;
+    let size = win.outer_size().map_err(|e| e.to_string())?;
+
+    let nw = (width * scale).round() as i32;
+    let nh = (height * scale).round() as i32;
+    let mut x = pos.x + size.width as i32 / 2 - nw / 2;
+    let mut y = pos.y + size.height as i32 - nh;
+
+    if let Ok(Some(monitor)) = win.current_monitor() {
+        let mp = monitor.position();
+        let ms = monitor.size();
+        x = x.min(mp.x + ms.width as i32 - nw).max(mp.x);
+        y = y.min(mp.y + ms.height as i32 - nh).max(mp.y);
+    }
+
+    win.set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|e| e.to_string())?;
+    win.set_position(tauri::PhysicalPosition::new(x, y))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .manage(hit::HitState::default())
+        .manage(llm::ChatTasks::default())
         .invoke_handler(tauri::generate_handler![
             set_mode,
             set_click_through,
             open_settings_window,
             quit_app,
             load_pet_config,
-            save_pet_config
+            save_pet_config,
+            resize_main,
+            hit::set_hit_regions,
+            llm::load_llm_config,
+            llm::save_llm_config,
+            llm::chat_stream,
+            llm::chat_cancel,
+            llm::llm_test,
+            llm::llm_list_models,
+            llm::stt_transcribe,
+            llm::tts_synthesize,
+            llm::import_chatbox_config,
+            llm::load_chat_history,
+            llm::save_chat_history,
+            llm::clear_chat_history
         ])
         .setup(|app| {
             let show_play = MenuItem::with_id(app, "play", "陪玩模式", true, None::<&str>)?;
@@ -257,7 +279,6 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 // WebView2 defaults to opaque gray unless alpha is forced to 0.
                 let _ = win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
-                let _ = win.set_ignore_cursor_events(false);
                 place_on_work_area(&win, &AppMode::Play);
                 let _ = win.set_focus();
                 let _ = app.emit(
@@ -267,6 +288,8 @@ pub fn run() {
                     },
                 );
             }
+
+            hit::spawn(app.handle().clone());
 
             Ok(())
         })

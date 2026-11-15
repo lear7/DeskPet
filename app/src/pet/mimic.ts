@@ -1,105 +1,37 @@
-/** Hold-to-talk «学我说话»: AudioContext PCM capture → pitch-up playback. */
+/**
+ * 学我说话玩具模式：开关打开后持续听；
+ * 检测到人声 → 录一段 → 变声回放；非人声/安静时不反应。
+ * 采集与人声检测在 audio/vad.ts，这里只负责变声回放。
+ */
+import { resumeAudioContext } from "../audio/context";
+import {
+  finishUtteranceNow,
+  isUtteranceInProgress,
+  pause,
+  releaseCapture,
+  resume,
+  startCapture,
+  stopCapture,
+} from "../audio/vad";
 
 export type MimicProgress = (level: number) => void;
 
-let mediaStream: MediaStream | null = null;
-let audioCtx: AudioContext | null = null;
-let sourceNode: MediaStreamAudioSourceNode | null = null;
-let processor: ScriptProcessorNode | null = null;
-let silentGain: GainNode | null = null;
-let recording = false;
-let samples: Float32Array[] = [];
-let sampleRate = 48000;
-let peak = 0;
+export type EchoToyHandlers = {
+  /** 正在听孩子说话（开始一段语音） */
+  onHearing?: () => void;
+  /** 正在变声复述 */
+  onSpeaking?: (progress: number) => void;
+  /** 回到安静监听 */
+  onIdle?: () => void;
+  /** 麦克风权限失败等 */
+  onError?: (message: string) => void;
+  /** 取当前变声调 */
+  getPitch?: () => number;
+};
 
-function getCtx(): AudioContext {
-  if (!audioCtx || audioCtx.state === "closed") {
-    audioCtx = new AudioContext();
-  }
-  return audioCtx;
-}
-
-async function ensureMic(): Promise<MediaStream> {
-  if (mediaStream && mediaStream.active) return mediaStream;
-  mediaStream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: true,
-      channelCount: 1,
-    },
-    video: false,
-  });
-  return mediaStream;
-}
-
-function teardownGraph() {
-  try {
-    processor?.disconnect();
-  } catch {
-    /* ignore */
-  }
-  try {
-    sourceNode?.disconnect();
-  } catch {
-    /* ignore */
-  }
-  try {
-    silentGain?.disconnect();
-  } catch {
-    /* ignore */
-  }
-  processor = null;
-  sourceNode = null;
-  silentGain = null;
-}
-
-export async function startMimicRecord(): Promise<void> {
-  const stream = await ensureMic();
-  const ctx = getCtx();
-  if (ctx.state === "suspended") await ctx.resume();
-
-  teardownGraph();
-  samples = [];
-  peak = 0;
-  sampleRate = ctx.sampleRate;
-  recording = true;
-
-  sourceNode = ctx.createMediaStreamSource(stream);
-  // ScriptProcessor is deprecated but widely available in WebView2; buffer 4096.
-  processor = ctx.createScriptProcessor(4096, 1, 1);
-  silentGain = ctx.createGain();
-  silentGain.gain.value = 0;
-
-  processor.onaudioprocess = (ev) => {
-    if (!recording) return;
-    const input = ev.inputBuffer.getChannelData(0);
-    let localPeak = 0;
-    for (let i = 0; i < input.length; i++) {
-      const v = Math.abs(input[i]!);
-      if (v > localPeak) localPeak = v;
-    }
-    if (localPeak > peak) peak = localPeak;
-    // Always keep audio — kids may speak softly; boost later if needed.
-    samples.push(new Float32Array(input));
-  };
-
-  sourceNode.connect(processor);
-  processor.connect(silentGain);
-  silentGain.connect(ctx.destination);
-}
-
-function mergeSamples(): Float32Array {
-  let total = 0;
-  for (const chunk of samples) total += chunk.length;
-  const out = new Float32Array(total);
-  let offset = 0;
-  for (const chunk of samples) {
-    out.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return out;
-}
+let running = false;
+let handlers: EchoToyHandlers = {};
+let lastPlay: Promise<void> = Promise.resolve();
 
 function amplify(data: Float32Array, targetPeak = 0.85): Float32Array {
   let max = 0;
@@ -117,34 +49,14 @@ function amplify(data: Float32Array, targetPeak = 0.85): Float32Array {
   return out;
 }
 
-export async function stopAndPlayMimic(
-  pitch = 1.45,
+async function playBuffer(
+  data: Float32Array,
+  rate0: number,
+  pitch: number,
   onProgress?: MimicProgress,
-): Promise<boolean> {
-  recording = false;
-  teardownGraph();
-
-  const raw = mergeSamples();
-  samples = [];
-
-  // ~0.18s of audio minimum; soft speech still counts after amplify.
-  const minSamples = Math.floor(sampleRate * 0.18);
-  if (raw.length < minSamples) {
-    onProgress?.(0);
-    return false;
-  }
-
-  const data = amplify(raw);
-  // Reject only near-total silence after amplify check on original peak.
-  if (peak < 0.004) {
-    onProgress?.(0);
-    return false;
-  }
-
-  const ctx = getCtx();
-  if (ctx.state === "suspended") await ctx.resume();
-
-  const audio = ctx.createBuffer(1, data.length, sampleRate);
+): Promise<void> {
+  const ctx = await resumeAudioContext();
+  const audio = ctx.createBuffer(1, data.length, rate0);
   audio.copyToChannel(data, 0);
 
   const rate = Math.min(2, Math.max(1.05, pitch));
@@ -179,12 +91,75 @@ export async function stopAndPlayMimic(
     };
     src.start();
   });
+}
+
+async function echoBack(raw: Float32Array, rate: number): Promise<void> {
+  handlers.onSpeaking?.(0.2);
+  try {
+    const data = amplify(raw);
+    const pitch = handlers.getPitch?.() ?? 1.45;
+    await playBuffer(data, rate, pitch, (p) => handlers.onSpeaking?.(p));
+  } finally {
+    resume();
+    if (running) handlers.onIdle?.();
+  }
+}
+
+export function isEchoToyOn(): boolean {
+  return running;
+}
+
+export async function startEchoToy(h: EchoToyHandlers = {}): Promise<void> {
+  if (running) {
+    handlers = h;
+    return;
+  }
+  handlers = h;
+  await startCapture({
+    onSpeechStart: () => handlers.onHearing?.(),
+    onRejected: () => handlers.onIdle?.(),
+    onUtterance: (raw, rate) => {
+      // 回放期间不收音，回放结束后 echoBack 里 resume
+      pause();
+      lastPlay = echoBack(raw, rate);
+    },
+  });
+  running = true;
+  handlers.onIdle?.();
+}
+
+export async function stopEchoToy(): Promise<void> {
+  running = false;
+  stopCapture();
+  handlers.onIdle?.();
+}
+
+/** @deprecated 保留给旧调用；新逻辑请用 startEchoToy */
+export async function startMimicRecord(): Promise<void> {
+  await startEchoToy();
+}
+
+/** @deprecated */
+export async function stopAndPlayMimic(
+  pitch = 1.45,
+  onProgress?: MimicProgress,
+): Promise<boolean> {
+  if (!isUtteranceInProgress()) {
+    onProgress?.(0);
+    return false;
+  }
+  handlers = {
+    ...handlers,
+    getPitch: () => pitch,
+    onSpeaking: onProgress,
+  };
+  finishUtteranceNow();
+  await lastPlay;
   return true;
 }
 
 export function releaseMic() {
-  recording = false;
-  teardownGraph();
-  mediaStream?.getTracks().forEach((t) => t.stop());
-  mediaStream = null;
+  running = false;
+  releaseCapture();
+  handlers.onIdle?.();
 }
