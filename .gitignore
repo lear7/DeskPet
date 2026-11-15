@@ -24,10 +24,18 @@ pnpm-debug.log*
 app/src-tauri/target/
 app/src-tauri/gen/schemas/
 
+# Packaged copy at repo root
+dist/
+assets/*.jpg
+
 # Logs
 logs/
 *.log
 
 app/_err.txt
 app/_out.txt
+app/app-icon.png
 
+acceptance-shots/
+acceptance-shot-1.png
+verify-screenshots/

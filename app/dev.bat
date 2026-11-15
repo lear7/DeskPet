@@ -1,4 +1,6 @@
 @echo off
-set PATH=C:\Users\Lear\.w64devkit\w64devkit\bin;C:\Users\Lear\.cargo\bin;%PATH%
+chcp 65001 >nul
+setlocal EnableExtensions
+set "PATH=%USERPROFILE%\.w64devkit\w64devkit\bin;%USERPROFILE%\.cargo\bin;%PATH%"
 cd /d "%~dp0"
 npm run tauri dev
