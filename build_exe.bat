@@ -87,9 +87,15 @@ if errorlevel 1 (
 set "ICON_FILE=%CD%\src-tauri\icons\icon.ico"
 if not exist "%ICON_FILE%" set "ICON_FILE=%BUILT_EXE%"
 
-call :create_desktop_shortcut "%BUILT_EXE%" "%ICON_FILE%"
+set "SHORTCUT_TARGET=%BUILT_EXE%"
+if exist "%~dp0dist\Desk Pet.exe" set "SHORTCUT_TARGET=%~dp0dist\Desk Pet.exe"
+
+echo Creating desktop shortcut...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\create_desktop_shortcut.ps1" -TargetExe "%SHORTCUT_TARGET%" -IconFile "%ICON_FILE%"
 if errorlevel 1 (
     echo [WARN] Failed to create desktop shortcut.
+) else (
+    echo Desktop shortcut ready.
 )
 
 echo.
@@ -114,32 +120,3 @@ if "!FOUND!"=="1" (
     echo No running Desk Pet process found.
 )
 exit /b 0
-
-:create_desktop_shortcut
-set "DP_TARGET_EXE=%~1"
-set "DP_ICON_FILE=%~2"
-set "DP_WORKING_DIR=%~dp1"
-
-if not exist "%DP_TARGET_EXE%" (
-    echo [WARN] Cannot create shortcut because exe is missing: "%DP_TARGET_EXE%"
-    exit /b 1
-)
-
-echo Creating desktop shortcut...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$ErrorActionPreference = 'Stop';" ^
-    "$desktop = [Environment]::GetFolderPath('Desktop');" ^
-    "$shortcut = Join-Path $desktop 'Desk Pet.lnk';" ^
-    "$target = $env:DP_TARGET_EXE;" ^
-    "$workDir = $env:DP_WORKING_DIR;" ^
-    "$icon = $env:DP_ICON_FILE;" ^
-    "if (-not (Test-Path -LiteralPath $target)) { Write-Host ('[ERROR] Missing exe: ' + $target); exit 1 }" ^
-    "$shell = New-Object -ComObject WScript.Shell;" ^
-    "$link = $shell.CreateShortcut($shortcut);" ^
-    "$link.TargetPath = $target;" ^
-    "$link.WorkingDirectory = $workDir;" ^
-    "$link.IconLocation = $(if (Test-Path -LiteralPath $icon) { $icon + ',0' } else { $target + ',0' });" ^
-    "$link.Description = 'Desk Pet';" ^
-    "$link.Save();" ^
-    "Write-Host ('Desktop shortcut updated: ' + $shortcut)"
-exit /b %errorlevel%

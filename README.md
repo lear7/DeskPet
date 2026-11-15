@@ -17,15 +17,22 @@ Windows 极简语音桌宠（几何头 + 发光眼睛）。可点、可拖、可
 | `build_exe.bat` | Release 打包，复制到 `dist\Desk Pet.exe`，写桌面快捷方式并启动 |
 | `run.bat` | 直接运行已构建的 exe（优先 `dist\`） |
 
-图标源文件：`assets\desk-pet.png`（可用 `npx tauri icon ../assets/desk-pet.png` 在 `app` 目录重新生成全套图标）。
+图标：Grok 风格蓝方块 + 白胶囊眼。源文件 `assets\desk-pet.png`，重新生成：
+
+```bat
+python scripts\gen_icon.py
+cd app && npx tauri icon ../assets/desk-pet.png
+```
+
+`build_exe.bat` 打完包会自动在桌面创建 / 更新「Desk Pet」快捷方式（指向 `dist\Desk Pet.exe`，图标用 `icon.ico`）。
 
 ## 用法
 
 - 启动后默认**陪玩模式**：点它会笑，连点会晕，拖可搬家
 - 托盘：**左键**切换陪玩 / 工作；**右键**开设置或退出
 - 工作模式：缩到右下角并鼠标穿透，不挡操作
-- 陪玩：「听」打开学说话监听；「聊」念离线台词
-- 右键宠物 → 设置：先选主题，外观 / 互动选项默认收起
+- 陪玩：「听」学说话；「说」大模型对话；「键」打字聊天
+- 右键宠物 → 设置：主题、动作、互动音效、大模型
 
 ## 开发（手动）
 
