@@ -19,6 +19,7 @@ import {
 import { petLayout, PetRenderer } from "./pet/renderer";
 import { isTauri, tInvoke, tListen } from "./pet/tauri";
 import { warmVoices } from "./pet/tts";
+import { playActionSfx, setSfxEnabled, warmSfx } from "./audio/sfx";
 import { getLlmConfig, VoiceChat, type VoiceChatState } from "./llm";
 import type { Emotion } from "./pet/emotion";
 
@@ -70,14 +71,19 @@ let fullSent = false;
 let regionsCheckAt = 0;
 const regionLayout = petLayout(1, 1, cfg, true);
 
-fsm.onAction((a, arg) => renderer.perform(a, arg));
+fsm.onAction((a, arg) => {
+  renderer.perform(a, arg);
+  playActionSfx(a);
+});
 fsm.onChange(() => {
   renderer.level = 2;
 });
 
 warmVoices();
+setSfxEnabled(cfg.sfxEnabled);
 void loadConfigAsync().then((c) => {
   cfg = c;
+  setSfxEnabled(cfg.sfxEnabled);
 });
 
 async function forceTransparentBg() {
@@ -654,12 +660,22 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("storage", (e) => {
   if (e.key === "desk-pet-config" || e.key === "desk-pet-config-ping") {
     cfg = loadConfig();
+    setSfxEnabled(cfg.sfxEnabled);
   }
 });
 
 window.addEventListener("pet-config", ((e: CustomEvent<PetConfig>) => {
   cfg = e.detail;
+  setSfxEnabled(cfg.sfxEnabled);
 }) as EventListener);
+
+canvas.addEventListener(
+  "pointerdown",
+  () => {
+    warmSfx();
+  },
+  { once: true },
+);
 
 document.addEventListener("visibilitychange", () => {
   visible = document.visibilityState === "visible";
@@ -719,6 +735,7 @@ async function bootEvents() {
   await tListen("config-changed", () => {
     void loadConfigAsync().then((c) => {
       cfg = c;
+      setSfxEnabled(cfg.sfxEnabled);
     });
   });
   await tListen<{ x: number; y: number }>("cursor-moved", (p) => {

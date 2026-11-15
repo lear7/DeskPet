@@ -71,6 +71,7 @@ function applyToForm(cfg: PetConfig) {
   ($("idleActivity") as unknown as HTMLSelectElement).value = cfg.idleActivity;
   $("sleepAfterMin").value = String(cfg.sleepAfterMin);
   $("followCursor").checked = cfg.followCursor;
+  $("sfxEnabled").checked = cfg.sfxEnabled;
   updateLabels(cfg);
   syncThemeSelection(cfg);
   syncSwatchActive("bodySwatches", cfg.bodyColor);
@@ -92,6 +93,7 @@ function readForm(): PetConfig {
       .value as IdleActivity,
     sleepAfterMin: Number($("sleepAfterMin").value),
     followCursor: $("followCursor").checked,
+    sfxEnabled: $("sfxEnabled").checked,
   };
 }
 
@@ -216,6 +218,7 @@ async function bind() {
     "idleActivity",
     "sleepAfterMin",
     "followCursor",
+    "sfxEnabled",
   ]) {
     $(id).addEventListener("input", persist);
     $(id).addEventListener("change", persist);

@@ -47,6 +47,8 @@ export interface PetConfig {
   sleepAfterMin: number;
   /** 视线是否跟随全屏鼠标。 */
   followCursor: boolean;
+  /** 交互小音效开关。 */
+  sfxEnabled: boolean;
 }
 
 export const DEFAULT_CONFIG: PetConfig = {
@@ -60,6 +62,7 @@ export const DEFAULT_CONFIG: PetConfig = {
   idleActivity: "normal",
   sleepAfterMin: 3,
   followCursor: true,
+  sfxEnabled: true,
 };
 
 const SHAPE_MIGRATE: Record<string, PetShape> = {
@@ -104,6 +107,7 @@ export function normalizeConfig(raw: unknown): PetConfig {
     ? Math.max(0, Math.min(60, Number(merged.sleepAfterMin)))
     : DEFAULT_CONFIG.sleepAfterMin;
   merged.followCursor = merged.followCursor !== false;
+  merged.sfxEnabled = merged.sfxEnabled !== false;
   delete (merged as unknown as Record<string, unknown>).showMouth;
   return merged;
 }
