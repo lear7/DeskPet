@@ -365,10 +365,14 @@ fn resolve_input_provider(cfg: &LlmConfig, mut p: LlmProvider) -> Result<LlmProv
 }
 
 fn build_client(cfg: &LlmConfig) -> Result<Client, String> {
+    build_client_timeout(cfg, Duration::from_secs(120))
+}
+
+fn build_client_timeout(cfg: &LlmConfig, timeout: Duration) -> Result<Client, String> {
     let mut b = Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(120));
+        .timeout(timeout);
     let proxy = cfg.proxy.trim();
     if cfg.proxy_enabled && !proxy.is_empty() {
         let proxy = reqwest::Proxy::all(proxy).map_err(|e| format!("代理地址无效：{e}"))?;
@@ -958,7 +962,8 @@ pub async fn llm_test(app: AppHandle, provider: LlmProvider) -> Result<String, S
 }
 
 async fn run_test(cfg: &LlmConfig, p: &LlmProvider) -> Result<String, String> {
-    let client = build_client(cfg)?;
+    // 连通性探测用较短超时，避免按钮一直停在「测试中」像没反应
+    let client = build_client_timeout(cfg, Duration::from_secs(30))?;
     let msgs = [ChatMessage {
         role: "user".into(),
         content: "请只回复 OK".into(),

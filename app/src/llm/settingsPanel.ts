@@ -45,6 +45,7 @@ const TEMPLATE = `
     <button type="button" class="mini" id="llm-fetch">拉取模型</button>
     <button type="button" class="mini" id="llm-test">测试连接</button>
   </div>
+  <p class="llm-msg" id="llm-action-msg" aria-live="polite"></p>
 </div>
 <div class="field llm-import">
   <label for="llm-dir">从 ChatBox 导入</label>
@@ -177,20 +178,38 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
   let cfg: LlmConfig = mergeLlmConfig(null);
   let systemVoices: string[] = [];
   let msgTimer = 0;
+  let actionMsgTimer = 0;
   let delArmed = 0;
 
-  const msg = (text: string, kind: "" | "ok" | "err" = "", sticky = false) => {
-    const m = el<HTMLElement>("llm-msg");
+  const setMsg = (
+    id: "llm-msg" | "llm-action-msg",
+    text: string,
+    kind: "" | "ok" | "err" = "",
+    sticky = false,
+  ) => {
+    const m = el<HTMLElement>(id);
     m.textContent = text;
     m.className = `llm-msg ${kind}`;
-    window.clearTimeout(msgTimer);
-    if (text && !sticky) msgTimer = window.setTimeout(() => (m.textContent = ""), 4500);
+    const clearTimer = (t: number) => window.clearTimeout(t);
+    if (id === "llm-action-msg") {
+      clearTimer(actionMsgTimer);
+      if (text && !sticky) actionMsgTimer = window.setTimeout(() => (m.textContent = ""), 6000);
+    } else {
+      clearTimer(msgTimer);
+      if (text && !sticky) msgTimer = window.setTimeout(() => (m.textContent = ""), 4500);
+    }
   };
+
+  const msg = (text: string, kind: "" | "ok" | "err" = "", sticky = false) =>
+    setMsg("llm-msg", text, kind, sticky);
+  /** 拉取 / 测试：显示在按钮正下方，避免滚到页面底部才看见 */
+  const actionMsg = (text: string, kind: "" | "ok" | "err" = "", sticky = false) =>
+    setMsg("llm-action-msg", text, kind, sticky);
 
   const current = (): LlmProvider | null =>
     cfg.providers.find((p) => p.id === cfg.activeProviderId) ?? cfg.providers[0] ?? null;
 
-  const save = async () => {
+  const save = async (opts?: { silent?: boolean }): Promise<boolean> => {
     try {
       const saved = await saveLlmConfig(cfg);
       for (const p of cfg.providers) {
@@ -200,9 +219,11 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
       const keyEl = el("llm-p-key");
       const cur = current();
       if (cur && document.activeElement !== keyEl) keyEl.value = cur.apiKey;
-      msg("已保存", "ok");
+      if (!opts?.silent) msg("已保存", "ok");
+      return true;
     } catch (e) {
       msg(`保存失败：${errText(e)}`, "err", true);
+      return false;
     }
   };
 
@@ -335,9 +356,39 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
 
   provField("llm-p-name", "name", () => el("llm-p-name").value.trim() || "未命名", fillActive);
   provField("llm-p-type", "apiType", () => el<HTMLSelectElement>("llm-p-type").value as ApiType);
-  provField("llm-p-model", "model", () => el("llm-p-model").value.trim());
   provField("llm-p-url", "apiBaseUrl", () => el("llm-p-url").value.trim());
   provField("llm-p-key", "apiKey", () => el("llm-p-key").value.trim());
+
+  // datalist 会按当前输入过滤：已选模型时往往只剩自身一条。聚焦时清空以展开完整列表。
+  const modelInput = el("llm-p-model");
+  let modelBeforeFocus = "";
+  let modelListOpen = false;
+  modelInput.addEventListener("focus", () => {
+    modelBeforeFocus = modelInput.value;
+    if ((current()?.modelOptions.length ?? 0) === 0) return;
+    modelListOpen = true;
+    modelInput.value = "";
+  });
+  modelInput.addEventListener("blur", () => {
+    if (!modelListOpen) return;
+    modelListOpen = false;
+    if (!modelInput.value.trim()) modelInput.value = modelBeforeFocus;
+  });
+  modelInput.addEventListener("change", () => {
+    const p = current();
+    if (!p) return;
+    const v = modelInput.value.trim();
+    // 展开列表时临时清空会在 blur 前触发 change，忽略空值以免把模型写丢
+    if (!v) {
+      if (modelListOpen) return;
+      p.model = "";
+      void save();
+      return;
+    }
+    p.model = v;
+    modelBeforeFocus = v;
+    void save();
+  });
 
   el<HTMLSelectElement>("llm-active").addEventListener("change", () => {
     cfg.activeProviderId = el<HTMLSelectElement>("llm-active").value;
@@ -378,7 +429,12 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
     void save();
   });
 
-  const busyRun = async (btn: HTMLButtonElement, label: string, fn: () => Promise<void>) => {
+  const busyRun = async (
+    btn: HTMLButtonElement,
+    label: string,
+    fn: () => Promise<void>,
+    onError: (text: string) => void = (text) => msg(text, "err", true),
+  ) => {
     if (btn.disabled) return;
     const old = btn.textContent;
     btn.disabled = true;
@@ -386,7 +442,7 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
     try {
       await fn();
     } catch (e) {
-      msg(errText(e), "err", true);
+      onError(errText(e) || "操作失败");
     } finally {
       btn.disabled = false;
       btn.textContent = old;
@@ -394,26 +450,41 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
   };
 
   el<HTMLButtonElement>("llm-fetch").addEventListener("click", (ev) =>
-    busyRun(ev.currentTarget as HTMLButtonElement, "拉取中…", async () => {
-      const p = current();
-      if (!p) return;
-      const list = await listModels(p);
-      p.modelOptions = list;
-      if (!p.model && list[0]) p.model = list[0];
-      fillProvider();
-      msg(list.length ? `拉到 ${list.length} 个模型，在“模型”框里选` : "供应商没有返回模型列表", list.length ? "ok" : "err");
-      await save();
-    }),
+    busyRun(
+      ev.currentTarget as HTMLButtonElement,
+      "拉取中…",
+      async () => {
+        const p = current();
+        if (!p) return;
+        actionMsg("正在拉取模型…", "", true);
+        const list = await listModels(p);
+        p.modelOptions = list;
+        if (!p.model && list[0]) p.model = list[0];
+        fillProvider();
+        await save({ silent: true });
+        actionMsg(
+          list.length ? `拉到 ${list.length} 个模型，在“模型”框里选` : "供应商没有返回模型列表",
+          list.length ? "ok" : "err",
+          true,
+        );
+      },
+      (text) => actionMsg(text, "err", true),
+    ),
   );
 
   el<HTMLButtonElement>("llm-test").addEventListener("click", (ev) =>
-    busyRun(ev.currentTarget as HTMLButtonElement, "测试中…", async () => {
-      const p = current();
-      if (!p) return;
-      msg("正在连接…", "", true);
-      const reply = await testProvider(p);
-      msg(`连接成功：${reply.trim().slice(0, 80) || "（空回复）"}`, "ok", true);
-    }),
+    busyRun(
+      ev.currentTarget as HTMLButtonElement,
+      "测试中…",
+      async () => {
+        const p = current();
+        if (!p) return;
+        actionMsg("正在连接…", "", true);
+        const reply = await testProvider(p);
+        actionMsg(`连接成功：${reply.trim().slice(0, 120) || "（空回复）"}`, "ok", true);
+      },
+      (text) => actionMsg(text, "err", true),
+    ),
   );
 
   el<HTMLButtonElement>("llm-import").addEventListener("click", (ev) =>
