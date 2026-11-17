@@ -1,2 +1,7 @@
 [target.x86_64-pc-windows-gnu]
+# Keep GNU-compatible flags; cargo already parallelizes across logical CPUs.
 rustflags = ["-C", "link-arg=-Wl,--exclude-libs,ALL"]
+
+[build]
+# Match typical laptop CPU count; cargo also auto-detects if omitted.
+jobs = 8

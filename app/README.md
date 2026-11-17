@@ -25,4 +25,6 @@ run.bat            :: 仅启动已有 release exe
 
 ## 需要
 
-Node 18+、Rust（gnu + w64devkit）、Windows WebView2。
+Node 18+、Rust（`stable-x86_64-pc-windows-gnu` + w64devkit）、Windows WebView2。
+
+根目录 `install_deps.bat` / `scripts\ensure_toolchain.ps1` 可一键补齐；`build_exe.bat` 会自动调用。详见仓库 [`README.md`](../README.md)。

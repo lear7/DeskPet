@@ -10,34 +10,20 @@ echo.
 
 cd /d "%~dp0"
 
+echo 检查 / 补齐工具链...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\ensure_toolchain.ps1" -WithNpm -SkipLinkTest
+if errorlevel 1 (
+    echo [ERROR] 工具链未就绪。也可手动运行 install_deps.bat
+    pause
+    exit /b 1
+)
+echo.
+
 set "W64=%USERPROFILE%\.w64devkit\w64devkit\bin"
 if exist "%W64%" set "PATH=%W64%;%USERPROFILE%\.cargo\bin;%PATH%"
 if exist "%USERPROFILE%\.cargo\bin" set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 
-where node >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] 未找到 Node.js，请先运行 install_deps.bat
-    pause
-    exit /b 1
-)
-
-where rustc >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] 未找到 Rust，请先安装 rustup
-    pause
-    exit /b 1
-)
-
 cd /d "%~dp0app"
-if not exist node_modules (
-    echo 首次运行，正在 npm install...
-    call npm install
-    if errorlevel 1 (
-        echo [ERROR] npm install 失败
-        pause
-        exit /b 1
-    )
-)
 
 echo 启动 tauri dev ...
 echo （热重载；关掉窗口或 Ctrl+C 结束）

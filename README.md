@@ -4,18 +4,43 @@ Windows 极简语音桌宠（几何头 + 发光眼睛）。可点、可拖、可
 
 ## 环境要求
 
-- Windows 10/11 + WebView2
-- Node.js 18+
-- Rust（`rustup`），本机常用 `windows-gnu` + [w64devkit](https://github.com/skeeto/w64devkit)（默认路径 `%USERPROFILE%\.w64devkit\w64devkit\bin`）
+| 组件 | 说明 |
+|------|------|
+| Windows 10/11 | 需已安装 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)（Win11 一般自带） |
+| Node.js 18+ | 前端与 `@tauri-apps/cli` |
+| Rust（`rustup`） | **必须** `stable-x86_64-pc-windows-gnu`（本仓库不用 MSVC） |
+| [w64devkit](https://github.com/skeeto/w64devkit) | gnu 链接器；默认路径 `%USERPROFILE%\.w64devkit\w64devkit\bin` |
+| `libgcc_eh.a` stub | w64devkit 新版 GCC 无独立 `libgcc_eh`；安装脚本会自动补空库，否则 rustc 链接失败 |
+
+一键安装（可重复执行，已装则跳过）：
+
+```bat
+install_deps.bat
+```
+
+内部调用 `scripts\ensure_toolchain.ps1`：检查/安装 Node（可经 winget）、Rust gnu、w64devkit、`libgcc_eh` stub，并执行 `npm install`。`build_exe.bat` / `start.bat` 也会在开始时自动调用同一脚本。
+
+约占用磁盘：Rust ~1.6GB + w64devkit ~0.7GB + Cargo ~0.2GB。
 
 ## 一键脚本（仓库根目录）
 
 | 脚本 | 作用 |
 |------|------|
-| `install_deps.bat` | 检查 Node/Rust，执行 `npm install` |
-| `start.bat` | 开发模式（`tauri dev`，热重载） |
-| `build_exe.bat` | Release 打包，复制到 `dist\`（含 `WebView2Loader.dll`），写桌面快捷方式并启动 |
+| `install_deps.bat` | 一键安装/检查工具链 + `npm install` |
+| `start.bat` | 开发模式（先确保工具链，再 `tauri dev`） |
+| `build_exe.bat` | Release 打包裸 exe（`--no-bundle`），复制到 `dist\`，写桌面快捷方式并启动 |
 | `run.bat` | 直接运行已构建的 exe（优先 `dist\`） |
+
+编译加速：`Cargo.toml` release 使用 `lto = "thin"` + `codegen-units = 8` + `incremental`（比原来的 fat LTO / `codegen-units = 1` 快很多）。`build_exe.bat` 会打印工具链检查、编译、总耗时。改 profile 后**第一次**会全量重编，之后增量会明显加快。
+
+`build_exe.bat` 使用 `tauri build --no-bundle`：本仓库交付的是可执行文件拷贝，不打 MSI/NSIS，避免依赖 WiX 从 GitHub 下载（此前失败原因：`io: unexpected end of file`）。若以后需要安装包，可手动：
+
+```bat
+cd app
+npm run tauri -- build --bundles msi
+```
+
+（需能完整下载 WiX 到 `%LOCALAPPDATA%\tauri\WixTools314`。）
 
 图标：蓝色圆角方块 + 白胶囊眼（透明底，无黑边）。源文件 `assets\desk-pet.png`，重新生成：
 
@@ -23,8 +48,6 @@ Windows 极简语音桌宠（几何头 + 发光眼睛）。可点、可拖、可
 python scripts\gen_icon.py
 cd app && npx tauri icon ../assets/desk-pet.png
 ```
-
-`build_exe.bat` 打完包会把 `Desk Pet.exe` 与 `WebView2Loader.dll` 一起拷到 `dist\`，并更新桌面快捷方式。
 
 ## 用法
 

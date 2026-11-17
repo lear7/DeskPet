@@ -8,37 +8,30 @@ echo   Desk Pet · 构建 exe
 echo =============================================
 echo.
 
+for /f %%i in ('powershell -NoProfile -Command "[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()"') do set "T_ALL=%%i"
+
+echo 检查 / 补齐工具链...
+for /f %%i in ('powershell -NoProfile -Command "[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()"') do set "T0=%%i"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\ensure_toolchain.ps1" -WithNpm -SkipLinkTest
+if errorlevel 1 (
+    echo [ERROR] 工具链未就绪。也可手动运行 install_deps.bat
+    pause
+    exit /b 1
+)
+for /f %%i in ('powershell -NoProfile -Command "[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()"') do set "T1=%%i"
+set /a "SEC_TOOL=!T1!-!T0!"
+echo 工具链检查耗时: !SEC_TOOL!s
+echo.
+
 set "W64=%USERPROFILE%\.w64devkit\w64devkit\bin"
 if exist "%W64%" set "PATH=%W64%;%USERPROFILE%\.cargo\bin;%PATH%"
 if exist "%USERPROFILE%\.cargo\bin" set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 
-where node >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] 未找到 Node.js，请安装 Node 18+
-    echo [HINT] 或先运行 install_deps.bat
-    pause
-    exit /b 1
-)
 echo Using Node:
 node -v
-echo.
-
-where rustc >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] 未找到 Rust / rustc
-    echo [HINT] 安装：https://rustup.rs/
-    pause
-    exit /b 1
-)
 echo Using Rust:
 rustc --version
 echo.
-
-if not exist "%W64%\gcc.exe" (
-    echo [WARN] 未检测到 w64devkit gcc。若当前是 windows-gnu 工具链，编译可能失败。
-    echo [HINT] 期望路径：%W64%
-    echo.
-)
 
 cd /d "%~dp0app"
 if not exist package.json (
@@ -47,27 +40,25 @@ if not exist package.json (
     exit /b 1
 )
 
-if not exist node_modules (
-    echo Installing npm dependencies...
-    call npm install
-    if errorlevel 1 (
-        echo [ERROR] npm install failed
-        pause
-        exit /b 1
-    )
-)
-
 call :stop_running_instances
 
-echo Building release ^(tauri build^)...
-echo 首次编译可能要几分钟，请耐心等待...
+rem 本仓库交付路径是裸 exe（复制到 dist\），不需要 MSI/NSIS。
+rem 跳过 bundler，避免 GitHub 下载 WiX 失败导致整次构建报错。
+echo Building release ^(tauri build --no-bundle^)...
+echo 提示：首次 / 改过 Cargo profile 会较慢；之后增量编译会快很多。
 echo.
-call npm run tauri build
+
+for /f %%i in ('powershell -NoProfile -Command "[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()"') do set "T2=%%i"
+call npm run tauri -- build --no-bundle
 if errorlevel 1 (
     echo [ERROR] Build failed.
     pause
     exit /b 1
 )
+for /f %%i in ('powershell -NoProfile -Command "[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()"') do set "T3=%%i"
+set /a "SEC_BUILD=!T3!-!T2!"
+echo.
+echo 编译耗时: !SEC_BUILD!s
 
 set "BUILT_EXE=%CD%\src-tauri\target\release\desk-pet.exe"
 if not exist "%BUILT_EXE%" (
@@ -117,8 +108,11 @@ if errorlevel 1 (
     echo Desktop shortcut ready.
 )
 
+for /f %%i in ('powershell -NoProfile -Command "[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()"') do set "T4=%%i"
+set /a "SEC_ALL=!T4!-!T_ALL!"
 echo.
 echo Build complete: "%BUILT_EXE%"
+echo 总耗时: !SEC_ALL!s ^(工具链 !SEC_TOOL!s + 编译 !SEC_BUILD!s^)
 echo Starting Desk Pet...
 start "" "%BUILT_EXE%"
 echo Started. 托盘图标左键切换陪玩/工作模式。

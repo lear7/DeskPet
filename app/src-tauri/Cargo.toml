@@ -25,9 +25,18 @@ fernet = { version = "0.2", default-features = false, features = ["rustcrypto"] 
 base64 = "0.22"
 rand = "0.8"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+] }
+
+# Prefer compile speed for iterative desktop builds. thin LTO still optimizes
+# across crates without the multi-minute fat-LTO link of codegen-units=1.
 [profile.release]
-codegen-units = 1
-lto = true
+codegen-units = 8
+lto = "thin"
 opt-level = 3
 panic = "abort"
 strip = true
+incremental = true
