@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -32,48 +32,171 @@ fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("config.json"))
 }
 
-fn place_on_work_area(win: &tauri::WebviewWindow, mode: &AppMode) {
-    let Ok(Some(monitor)) = win.current_monitor() else {
-        let _ = win.center();
-        return;
-    };
+fn window_state_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("window.json"))
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+struct WindowState {
+    /// 物理像素：窗口左上角
+    x: i32,
+    y: i32,
+}
+
+fn mode_logical_size(mode: &AppMode) -> (f64, f64) {
+    match mode {
+        AppMode::Work => (118.0, 132.0),
+        AppMode::Play => (200.0, 236.0),
+    }
+}
+
+/// 右下角默认位：离边有呼吸空间，避开任务栏，别贴死屏幕角。
+fn bottom_right_position(
+    monitor: &tauri::Monitor,
+    win_w: i32,
+    win_h: i32,
+) -> (i32, i32) {
     let scale = monitor.scale_factor();
     let screen = monitor.size();
     let pos = monitor.position();
-    let margin = (96.0 * scale) as i32;
-    let (lw, lh) = match mode {
-        // 紧凑窗口：身体几乎撑满，顶部只留薄气泡边，底部菜单与阴影分开
-        AppMode::Work => (118.0, 132.0),
-        AppMode::Play => (200.0, 236.0),
-    };
-    let w = (lw * scale) as i32;
-    let h = (lh * scale) as i32;
+    let margin_x = (148.0 * scale).round() as i32;
+    let margin_y = (128.0 * scale).round() as i32;
+    let x = pos.x + screen.width as i32 - win_w - margin_x;
+    let y = pos.y + screen.height as i32 - win_h - margin_y;
+    (x, y)
+}
 
-    match mode {
-        AppMode::Work => {
-            // Bottom-right corner, clear of taskbar.
-            let x = pos.x + screen.width as i32 - w - margin;
-            let y = pos.y + screen.height as i32 - h - margin;
-            let _ = win.set_size(tauri::LogicalSize::new(lw, lh));
-            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
-        }
-        AppMode::Play => {
-            let mut x = pos.x + (screen.width as i32 - w) / 2;
-            let mut y = pos.y + (screen.height as i32 - h) / 2;
-            let min_x = pos.x + margin;
-            let min_y = pos.y + margin;
-            let max_x = pos.x + screen.width as i32 - w - margin;
-            let max_y = pos.y + screen.height as i32 - h - margin;
-            if max_x >= min_x {
-                x = x.clamp(min_x, max_x);
-            }
-            if max_y >= min_y {
-                y = y.clamp(min_y, max_y);
-            }
-            let _ = win.set_size(tauri::LogicalSize::new(lw, lh));
-            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+fn clamp_on_monitor(
+    monitor: &tauri::Monitor,
+    x: i32,
+    y: i32,
+    win_w: i32,
+    win_h: i32,
+) -> (i32, i32) {
+    let scale = monitor.scale_factor();
+    let screen = monitor.size();
+    let pos = monitor.position();
+    let pad = (24.0 * scale).round() as i32;
+    let min_x = pos.x + pad;
+    let min_y = pos.y + pad;
+    let max_x = pos.x + screen.width as i32 - win_w - pad;
+    let max_y = pos.y + screen.height as i32 - win_h - pad;
+    let cx = if max_x >= min_x { x.clamp(min_x, max_x) } else { pos.x };
+    let cy = if max_y >= min_y { y.clamp(min_y, max_y) } else { pos.y };
+    (cx, cy)
+}
+
+fn pick_monitor_for_point(
+    app: &AppHandle,
+    x: i32,
+    y: i32,
+) -> Option<tauri::Monitor> {
+    let Ok(monitors) = app.available_monitors() else {
+        return None;
+    };
+    for m in monitors {
+        let p = m.position();
+        let s = m.size();
+        if x >= p.x
+            && y >= p.y
+            && x < p.x + s.width as i32
+            && y < p.y + s.height as i32
+        {
+            return Some(m);
         }
     }
+    app.primary_monitor().ok().flatten()
+}
+
+fn apply_size_and_pos(win: &tauri::WebviewWindow, mode: &AppMode, x: i32, y: i32) {
+    let (lw, lh) = mode_logical_size(mode);
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let w = (lw * scale).round() as i32;
+    let h = (lh * scale).round() as i32;
+    let (cx, cy) = if let Ok(Some(m)) = win.current_monitor() {
+        clamp_on_monitor(&m, x, y, w, h)
+    } else {
+        (x, y)
+    };
+    let _ = win.set_size(tauri::LogicalSize::new(lw, lh));
+    let _ = win.set_position(tauri::PhysicalPosition::new(cx, cy));
+}
+
+fn place_default_bottom_right(win: &tauri::WebviewWindow, mode: &AppMode) {
+    let (lw, lh) = mode_logical_size(mode);
+    let monitor = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        let _ = win.set_size(tauri::LogicalSize::new(lw, lh));
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let w = (lw * scale).round() as i32;
+    let h = (lh * scale).round() as i32;
+    let (x, y) = bottom_right_position(&monitor, w, h);
+    apply_size_and_pos(win, mode, x, y);
+}
+
+fn load_window_state(app: &AppHandle) -> Option<WindowState> {
+    let path = window_state_path(app).ok()?;
+    if !path.exists() {
+        return None;
+    }
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn save_window_state(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(pos) = win.outer_position() else {
+        return;
+    };
+    let state = WindowState { x: pos.x, y: pos.y };
+    let Ok(path) = window_state_path(app) else {
+        return;
+    };
+    if let Ok(raw) = serde_json::to_string_pretty(&state) {
+        let _ = fs::write(path, raw);
+    }
+}
+
+/// 启动：有上次位置就还原（并夹回屏幕内），否则右下角默认位。
+fn restore_or_default(app: &AppHandle, win: &tauri::WebviewWindow, mode: &AppMode) {
+    let (lw, lh) = mode_logical_size(mode);
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let w = (lw * scale).round() as i32;
+    let h = (lh * scale).round() as i32;
+
+    if let Some(st) = load_window_state(app) {
+        let monitor = pick_monitor_for_point(app, st.x + w / 2, st.y + h / 2)
+            .or_else(|| win.current_monitor().ok().flatten())
+            .or_else(|| app.primary_monitor().ok().flatten());
+        if let Some(m) = monitor {
+            let (x, y) = clamp_on_monitor(&m, st.x, st.y, w, h);
+            apply_size_and_pos(win, mode, x, y);
+            return;
+        }
+    }
+    place_default_bottom_right(win, mode);
+}
+
+/// 切换模式时只改尺寸，尽量留在原地（锚定左上角）。
+fn resize_in_place(win: &tauri::WebviewWindow, mode: &AppMode) {
+    let Ok(pos) = win.outer_position() else {
+        place_default_bottom_right(win, mode);
+        return;
+    };
+    apply_size_and_pos(win, mode, pos.x, pos.y);
 }
 
 fn emit_mode(app: &AppHandle, mode: AppMode) {
@@ -81,16 +204,16 @@ fn emit_mode(app: &AppHandle, mode: AppMode) {
     if let Some(win) = app.get_webview_window("main") {
         match mode {
             AppMode::Work => {
-                // Click-through until the frontend reports the pet bbox.
                 app.state::<hit::HitState>().reset(false);
-                place_on_work_area(&win, &AppMode::Work);
+                resize_in_place(&win, &AppMode::Work);
             }
             AppMode::Play => {
                 app.state::<hit::HitState>().reset(true);
-                place_on_work_area(&win, &AppMode::Play);
+                resize_in_place(&win, &AppMode::Play);
                 let _ = win.set_focus();
             }
         }
+        save_window_state(app);
     }
 }
 
@@ -149,6 +272,7 @@ async fn open_settings_window(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 async fn quit_app(app: AppHandle) {
+    save_window_state(&app);
     app.exit(0);
 }
 
@@ -204,6 +328,7 @@ async fn resize_main(app: AppHandle, width: f64, height: f64) -> Result<(), Stri
         .map_err(|e| e.to_string())?;
     win.set_position(tauri::PhysicalPosition::new(x, y))
         .map_err(|e| e.to_string())?;
+    save_window_state(&app);
     Ok(())
 }
 
@@ -254,7 +379,10 @@ pub fn run() {
                         "play" => emit_mode(app, AppMode::Play),
                         "work" => emit_mode(app, AppMode::Work),
                         "settings" => open_settings(&app_handle),
-                        "quit" => app.exit(0),
+                        "quit" => {
+                            save_window_state(app);
+                            app.exit(0);
+                        }
                         _ => {}
                     }
                 })
@@ -275,11 +403,11 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Start in play mode so a child can interact immediately.
+            // Start in play mode; restore last spot or sit bottom-right with margin.
             if let Some(win) = app.get_webview_window("main") {
                 // WebView2 defaults to opaque gray unless alpha is forced to 0.
                 let _ = win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
-                place_on_work_area(&win, &AppMode::Play);
+                restore_or_default(app.handle(), &win, &AppMode::Play);
                 let _ = win.set_focus();
                 let _ = app.emit(
                     "mode-changed",
@@ -293,6 +421,23 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let RunEvent::WindowEvent { label, event, .. } = &event {
+                if label == "main" {
+                    match event {
+                        WindowEvent::Moved(_)
+                        | WindowEvent::CloseRequested { .. }
+                        | WindowEvent::Destroyed => {
+                            save_window_state(app);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if matches!(event, RunEvent::Exit) {
+                save_window_state(app);
+            }
+        });
 }
