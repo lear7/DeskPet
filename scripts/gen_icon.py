@@ -1,4 +1,4 @@
-"""Generate a formal Grok-style Desk Pet app icon (1024 PNG)."""
+"""Generate Desk Pet app icon (1024 PNG): blue squircle + white eyes, no dark plate."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,25 +24,17 @@ def main() -> None:
     img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # Dark rounded plate — reads as a proper Windows app tile
-    margin = 48
-    draw.rounded_rectangle(
-        [margin, margin, SIZE - margin, SIZE - margin],
-        radius=220,
-        fill=(18, 22, 34, 255),
-    )
-
-    # Grok Bot body: flat saturated blue squircle
-    pad = 150
+    # Blue body only — transparent outside, so Windows icons won't show a black frame
+    pad = 48
     draw.rounded_rectangle(
         [pad, pad, SIZE - pad, SIZE - pad],
-        radius=210,
+        radius=220,
         fill=(29, 140, 255, 255),  # #1D8CFF
     )
 
-    # Soft highlight — formal depth, not cartoon gloss
+    # Soft highlight
     hi = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    ImageDraw.Draw(hi).ellipse([180, 170, 620, 520], fill=(255, 255, 255, 36))
+    ImageDraw.Draw(hi).ellipse([140, 130, 620, 520], fill=(255, 255, 255, 36))
     img = Image.alpha_composite(img, hi)
 
     cx, cy = SIZE // 2, SIZE // 2 - 24
