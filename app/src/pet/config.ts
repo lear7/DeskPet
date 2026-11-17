@@ -49,6 +49,10 @@ export interface PetConfig {
   followCursor: boolean;
   /** 交互小音效开关。 */
   sfxEnabled: boolean;
+  /** 语音音量 0~1：复读 + 对话朗读。 */
+  voiceVolume: number;
+  /** 交互音效音量 0~1。 */
+  sfxVolume: number;
 }
 
 export const DEFAULT_CONFIG: PetConfig = {
@@ -63,6 +67,8 @@ export const DEFAULT_CONFIG: PetConfig = {
   sleepAfterMin: 3,
   followCursor: true,
   sfxEnabled: true,
+  voiceVolume: 1,
+  sfxVolume: 0.85,
 };
 
 const SHAPE_MIGRATE: Record<string, PetShape> = {
@@ -108,8 +114,18 @@ export function normalizeConfig(raw: unknown): PetConfig {
     : DEFAULT_CONFIG.sleepAfterMin;
   merged.followCursor = merged.followCursor !== false;
   merged.sfxEnabled = merged.sfxEnabled !== false;
+  merged.voiceVolume = clamp01(
+    Number(merged.voiceVolume),
+    DEFAULT_CONFIG.voiceVolume,
+  );
+  merged.sfxVolume = clamp01(Number(merged.sfxVolume), DEFAULT_CONFIG.sfxVolume);
   delete (merged as unknown as Record<string, unknown>).showMouth;
   return merged;
+}
+
+function clamp01(v: number, fallback: number): number {
+  if (!Number.isFinite(v)) return fallback;
+  return Math.min(1, Math.max(0, v));
 }
 
 export function loadConfig(): PetConfig {

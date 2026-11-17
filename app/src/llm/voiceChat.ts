@@ -131,6 +131,7 @@ export class VoiceChat {
   private disposed = false;
   private errorTimer = 0;
   private releaseTimer = 0;
+  private voiceVolume = 1;
   private readonly ready: Promise<void>;
   private readonly offs: Array<() => void> = [];
 
@@ -157,6 +158,12 @@ export class VoiceChat {
   }
   get isListening(): boolean {
     return this.listening;
+  }
+
+  /** 对话朗读音量 0~1（设置页「语音音量」） */
+  setVoiceVolume(v: number): void {
+    this.voiceVolume = Math.min(1, Math.max(0, Number.isFinite(v) ? v : this.voiceVolume));
+    this.tts.setOptions({ volume: this.voiceVolume });
   }
   /** 当前是否有一轮对话在进行（识别/思考/朗读） */
   get isBusy(): boolean {
@@ -476,6 +483,7 @@ export class VoiceChat {
       voiceName: cfg.tts.mode === "system" ? cfg.tts.voice : "",
       rate: kid ? 0.95 : 1.05,
       pitch: kid ? 1.2 : 1.0,
+      volume: this.voiceVolume,
     });
 
     const parser = new EmotionTagParser();

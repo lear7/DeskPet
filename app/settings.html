@@ -89,19 +89,36 @@
         </div>
       </details>
 
+      <details class="panel" id="panelSound" open>
+        <summary>声音</summary>
+        <div class="panel-body">
+          <div class="field">
+            <label for="voiceVolume">语音音量 <span id="voiceVolVal"></span></label>
+            <input id="voiceVolume" type="range" min="0" max="1" step="0.05" />
+            <p class="hint-inline">复读（学我说话）和对话朗读的音量，默认开满</p>
+          </div>
+          <div class="field">
+            <label for="sfxVolume">交互音量 <span id="sfxVolVal"></span></label>
+            <input id="sfxVolume" type="range" min="0" max="1" step="0.05" />
+            <p class="hint-inline">点击、摸头、落地等小音效</p>
+          </div>
+          <div class="field">
+            <label class="check">
+              <input id="sfxEnabled" type="checkbox" checked />
+              交互小音效
+            </label>
+            <p class="hint-inline">关掉就只剩静音互动；语音朗读不受影响</p>
+          </div>
+          <p class="hint-inline">识别模型 / 朗读音色在下面「大模型」里调</p>
+        </div>
+      </details>
+
       <details class="panel" id="panelPlay">
         <summary>互动</summary>
         <div class="panel-body">
           <div class="field">
             <label for="childName">孩子昵称</label>
             <input id="childName" type="text" maxlength="12" placeholder="宝贝" />
-          </div>
-          <div class="field">
-            <label class="check">
-              <input id="sfxEnabled" type="checkbox" />
-              互动小音效
-            </label>
-            <p class="hint-inline">点、摸、落地时的清脆轻响，可随时关掉</p>
           </div>
           <div class="field">
             <label for="mimicPitch">学我说话 · 变声调 <span id="pitchVal"></span></label>

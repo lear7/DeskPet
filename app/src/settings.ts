@@ -44,6 +44,10 @@ function sleepLabel(min: number): string {
   return min <= 0 ? "不睡" : `${min} 分钟`;
 }
 
+function volLabel(v: number): string {
+  return `${Math.round(v * 100)}%`;
+}
+
 function updateLabels(cfg: PetConfig) {
   document.getElementById("scaleVal")!.textContent = cfg.scale.toFixed(2);
   document.getElementById("opacityVal")!.textContent =
@@ -52,6 +56,8 @@ function updateLabels(cfg: PetConfig) {
   document.getElementById("sleepVal")!.textContent = sleepLabel(
     cfg.sleepAfterMin,
   );
+  document.getElementById("voiceVolVal")!.textContent = volLabel(cfg.voiceVolume);
+  document.getElementById("sfxVolVal")!.textContent = volLabel(cfg.sfxVolume);
 }
 
 function drawLivePreview(cfg: PetConfig) {
@@ -72,6 +78,8 @@ function applyToForm(cfg: PetConfig) {
   $("sleepAfterMin").value = String(cfg.sleepAfterMin);
   $("followCursor").checked = cfg.followCursor;
   $("sfxEnabled").checked = cfg.sfxEnabled;
+  $("voiceVolume").value = String(cfg.voiceVolume);
+  $("sfxVolume").value = String(cfg.sfxVolume);
   updateLabels(cfg);
   syncThemeSelection(cfg);
   syncSwatchActive("bodySwatches", cfg.bodyColor);
@@ -94,6 +102,8 @@ function readForm(): PetConfig {
     sleepAfterMin: Number($("sleepAfterMin").value),
     followCursor: $("followCursor").checked,
     sfxEnabled: $("sfxEnabled").checked,
+    voiceVolume: Number($("voiceVolume").value),
+    sfxVolume: Number($("sfxVolume").value),
   };
 }
 
@@ -219,6 +229,8 @@ async function bind() {
     "sleepAfterMin",
     "followCursor",
     "sfxEnabled",
+    "voiceVolume",
+    "sfxVolume",
   ]) {
     $(id).addEventListener("input", persist);
     $(id).addEventListener("change", persist);

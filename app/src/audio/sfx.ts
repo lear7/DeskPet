@@ -6,6 +6,10 @@ import type { PetAction } from "../pet/fsm";
 import { getAudioContext, resumeAudioContext } from "./context";
 
 let enabled = true;
+/** 用户可调音量 0~1，乘到总线增益上 */
+let volume = 0.85;
+/** 总线基础增益：原先 0.22 偏轻，默认听感大约提到 3 倍左右 */
+const MASTER_BASE = 0.62;
 let master: GainNode | null = null;
 let lastPlayAt = 0;
 const MIN_GAP_MS = 28;
@@ -18,12 +22,21 @@ export function isSfxEnabled() {
   return enabled;
 }
 
+export function setSfxVolume(v: number) {
+  volume = Math.min(1, Math.max(0, Number.isFinite(v) ? v : volume));
+  if (master) master.gain.value = MASTER_BASE * volume;
+}
+
+export function getSfxVolume() {
+  return volume;
+}
+
 function bus(): GainNode | null {
   try {
     const ctx = getAudioContext();
     if (!master || master.context !== ctx) {
       master = ctx.createGain();
-      master.gain.value = 0.22;
+      master.gain.value = MASTER_BASE * volume;
       master.connect(ctx.destination);
     }
     return master;

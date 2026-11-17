@@ -27,6 +27,8 @@ export type EchoToyHandlers = {
   onError?: (message: string) => void;
   /** 取当前变声调 */
   getPitch?: () => number;
+  /** 复读音量 0~1 */
+  getVolume?: () => number;
 };
 
 let running = false;
@@ -65,7 +67,8 @@ async function playBuffer(
   src.playbackRate.value = rate;
 
   const gain = ctx.createGain();
-  gain.gain.value = 1.15;
+  const vol = Math.min(1, Math.max(0, handlers.getVolume?.() ?? 1));
+  gain.gain.value = 1.15 * vol;
   src.connect(gain);
   gain.connect(ctx.destination);
 

@@ -19,7 +19,7 @@ import {
 import { petLayout, PetRenderer } from "./pet/renderer";
 import { isTauri, tInvoke, tListen } from "./pet/tauri";
 import { warmVoices } from "./pet/tts";
-import { playActionSfx, setSfxEnabled, warmSfx } from "./audio/sfx";
+import { playActionSfx, setSfxEnabled, setSfxVolume, warmSfx } from "./audio/sfx";
 import { getLlmConfig, VoiceChat, type VoiceChatState } from "./llm";
 import type { Emotion } from "./pet/emotion";
 
@@ -81,10 +81,7 @@ fsm.onChange(() => {
 
 warmVoices();
 setSfxEnabled(cfg.sfxEnabled);
-void loadConfigAsync().then((c) => {
-  cfg = c;
-  setSfxEnabled(cfg.sfxEnabled);
-});
+setSfxVolume(cfg.sfxVolume);
 
 async function forceTransparentBg() {
   if (!isTauri) return;
@@ -324,6 +321,17 @@ const voiceChat = new VoiceChat({
   onError: (msg) => flashBubble(msg, 3600),
 });
 
+function applyAudioSettings(c: PetConfig) {
+  setSfxEnabled(c.sfxEnabled);
+  setSfxVolume(c.sfxVolume);
+  voiceChat.setVoiceVolume(c.voiceVolume);
+}
+applyAudioSettings(cfg);
+void loadConfigAsync().then((c) => {
+  cfg = c;
+  applyAudioSettings(cfg);
+});
+
 async function toggleListening() {
   pinMenuBriefly();
   if (voiceChat.isListening) {
@@ -433,6 +441,7 @@ async function setEchoToy(on: boolean) {
   try {
     await startEchoToy({
       getPitch: () => cfg.mimicPitch,
+      getVolume: () => cfg.voiceVolume,
       onHearing: () => {
         fsm.listen();
       },
@@ -660,13 +669,13 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("storage", (e) => {
   if (e.key === "desk-pet-config" || e.key === "desk-pet-config-ping") {
     cfg = loadConfig();
-    setSfxEnabled(cfg.sfxEnabled);
+    applyAudioSettings(cfg);
   }
 });
 
 window.addEventListener("pet-config", ((e: CustomEvent<PetConfig>) => {
   cfg = e.detail;
-  setSfxEnabled(cfg.sfxEnabled);
+  applyAudioSettings(cfg);
 }) as EventListener);
 
 canvas.addEventListener(
@@ -735,7 +744,7 @@ async function bootEvents() {
   await tListen("config-changed", () => {
     void loadConfigAsync().then((c) => {
       cfg = c;
-      setSfxEnabled(cfg.sfxEnabled);
+      applyAudioSettings(cfg);
     });
   });
   await tListen<{ x: number; y: number }>("cursor-moved", (p) => {
