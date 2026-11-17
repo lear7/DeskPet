@@ -84,11 +84,30 @@ if errorlevel 1 (
     echo Copied: "%~dp0dist\Desk Pet.exe"
 )
 
+rem WebView2Loader.dll 必须和 exe 同目录，否则桌面快捷方式会报「找不到 WebView2Loader.dll」
+set "WV2_DLL=%CD%\src-tauri\target\release\WebView2Loader.dll"
+if exist "%WV2_DLL%" (
+    copy /Y "%WV2_DLL%" "%~dp0dist\WebView2Loader.dll" >nul
+    echo Copied: "%~dp0dist\WebView2Loader.dll"
+) else (
+    echo [WARN] 未找到 WebView2Loader.dll，dist 里的 exe 可能无法单独运行。
+)
+
+rem gnu 工具链下可能还需要这些运行库（有就一并拷）
+for %%F in (desk_pet_lib.dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll) do (
+    if exist "%CD%\src-tauri\target\release\%%F" (
+        copy /Y "%CD%\src-tauri\target\release\%%F" "%~dp0dist\%%F" >nul
+    )
+)
+
 set "ICON_FILE=%CD%\src-tauri\icons\icon.ico"
 if not exist "%ICON_FILE%" set "ICON_FILE=%BUILT_EXE%"
 
+rem 快捷方式优先指向 release 完整产物（DLL 齐全）；dist 仅作便携拷贝
 set "SHORTCUT_TARGET=%BUILT_EXE%"
-if exist "%~dp0dist\Desk Pet.exe" set "SHORTCUT_TARGET=%~dp0dist\Desk Pet.exe"
+if exist "%~dp0dist\Desk Pet.exe" if exist "%~dp0dist\WebView2Loader.dll" (
+    set "SHORTCUT_TARGET=%~dp0dist\Desk Pet.exe"
+)
 
 echo Creating desktop shortcut...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\create_desktop_shortcut.ps1" -TargetExe "%SHORTCUT_TARGET%" -IconFile "%ICON_FILE%"

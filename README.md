@@ -14,17 +14,17 @@ Windows 极简语音桌宠（几何头 + 发光眼睛）。可点、可拖、可
 |------|------|
 | `install_deps.bat` | 检查 Node/Rust，执行 `npm install` |
 | `start.bat` | 开发模式（`tauri dev`，热重载） |
-| `build_exe.bat` | Release 打包，复制到 `dist\Desk Pet.exe`，写桌面快捷方式并启动 |
+| `build_exe.bat` | Release 打包，复制到 `dist\`（含 `WebView2Loader.dll`），写桌面快捷方式并启动 |
 | `run.bat` | 直接运行已构建的 exe（优先 `dist\`） |
 
-图标：Grok 风格蓝方块 + 白胶囊眼。源文件 `assets\desk-pet.png`，重新生成：
+图标：蓝色圆角方块 + 白胶囊眼（透明底，无黑边）。源文件 `assets\desk-pet.png`，重新生成：
 
 ```bat
 python scripts\gen_icon.py
 cd app && npx tauri icon ../assets/desk-pet.png
 ```
 
-`build_exe.bat` 打完包会自动在桌面创建 / 更新「Desk Pet」快捷方式（指向 `dist\Desk Pet.exe`，图标用 `icon.ico`）。
+`build_exe.bat` 打完包会把 `Desk Pet.exe` 与 `WebView2Loader.dll` 一起拷到 `dist\`，并更新桌面快捷方式。
 
 ## 用法
 
