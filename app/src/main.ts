@@ -813,6 +813,6 @@ setHud();
 fsm.wake();
 renderer.playIntro();
 void bootEvents();
-// 热重载 / 旧进程：主动收成紧凑窗口，别干等 Rust 侧 place_on_work_area
-void tInvoke("resize_main", { width: 200, height: 236 });
+// 热重载 / 旧进程：套用默认陪玩尺寸（含 27″4K 自动放大）
+void tInvoke("apply_default_main_size");
 requestAnimationFrame(loop);

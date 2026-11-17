@@ -48,11 +48,140 @@ struct WindowState {
     y: i32,
 }
 
-fn mode_logical_size(mode: &AppMode) -> (f64, f64) {
+/// Original play/work sizes shrunk to 70%. On ~27″ 4K-class panels, boost to 150% of that.
+const SIZE_SHRINK: f64 = 0.70;
+const SIZE_LARGE_4K_BOOST: f64 = 1.50;
+
+fn base_mode_size(mode: &AppMode) -> (f64, f64) {
     match mode {
-        AppMode::Work => (118.0, 132.0),
-        AppMode::Play => (200.0, 236.0),
+        AppMode::Work => (118.0 * SIZE_SHRINK, 132.0 * SIZE_SHRINK),
+        AppMode::Play => (200.0 * SIZE_SHRINK, 236.0 * SIZE_SHRINK),
     }
+}
+
+fn is_4k_resolution(width: u32, height: u32) -> bool {
+    let (long, short) = if width >= height {
+        (width, height)
+    } else {
+        (height, width)
+    };
+    // 3840×2160 and near variants / scaled modes
+    long >= 3600 && short >= 2000
+}
+
+/// Physical diagonal inches via GDI device caps when the driver reports real mm size.
+#[cfg(windows)]
+fn monitor_diagonal_inches(monitor: &tauri::Monitor) -> Option<f64> {
+    use std::mem::zeroed;
+    use windows_sys::core::BOOL;
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateDCW, DeleteDC, EnumDisplayMonitors, GetDeviceCaps, GetMonitorInfoW, HDC, HMONITOR,
+        HORZSIZE, MONITORINFOEXW, VERTSIZE,
+    };
+
+    struct Ctx {
+        target: RECT,
+        inches: Option<f64>,
+    }
+
+    let pos = monitor.position();
+    let size = monitor.size();
+    let mut ctx = Ctx {
+        target: RECT {
+            left: pos.x,
+            top: pos.y,
+            right: pos.x + size.width as i32,
+            bottom: pos.y + size.height as i32,
+        },
+        inches: None,
+    };
+
+    unsafe extern "system" fn enum_proc(
+        hmonitor: HMONITOR,
+        _hdc: HDC,
+        _lprc: *mut RECT,
+        lparam: LPARAM,
+    ) -> BOOL {
+        let ctx = &mut *(lparam as *mut Ctx);
+        let mut info: MONITORINFOEXW = zeroed();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hmonitor, &mut info as *mut _ as *mut _) == 0 {
+            return 1;
+        }
+        let r = info.monitorInfo.rcMonitor;
+        if r.left != ctx.target.left
+            || r.top != ctx.target.top
+            || r.right != ctx.target.right
+            || r.bottom != ctx.target.bottom
+        {
+            return 1;
+        }
+
+        // CreateDC("DISPLAY", \\.\DISPLAYn, ...) yields per-monitor mm on most drivers.
+        let driver: Vec<u16> = "DISPLAY\0".encode_utf16().collect();
+        let hdc = CreateDCW(
+            driver.as_ptr(),
+            info.szDevice.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+        );
+        if hdc.is_null() {
+            return 1;
+        }
+        let w_mm = GetDeviceCaps(hdc, HORZSIZE as i32);
+        let h_mm = GetDeviceCaps(hdc, VERTSIZE as i32);
+        DeleteDC(hdc);
+        if w_mm > 0 && h_mm > 0 {
+            let diag_mm = (w_mm as f64).hypot(h_mm as f64);
+            ctx.inches = Some(diag_mm / 25.4);
+            return 0; // stop enum
+        }
+        1
+    }
+
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(enum_proc),
+            &mut ctx as *mut _ as LPARAM,
+        );
+    }
+    ctx.inches
+}
+
+#[cfg(not(windows))]
+fn monitor_diagonal_inches(_monitor: &tauri::Monitor) -> Option<f64> {
+    None
+}
+
+/// ~27″ 4K desktop panels: UHD resolution + diagonal ≈27″ (25–29). If mm is
+/// unavailable, fall back to UHD + common Windows scale (125%–200%).
+fn is_27inch_4k_class(monitor: &tauri::Monitor) -> bool {
+    let size = monitor.size();
+    if !is_4k_resolution(size.width, size.height) {
+        return false;
+    }
+    if let Some(inches) = monitor_diagonal_inches(monitor) {
+        return (25.0..=29.0).contains(&inches);
+    }
+    let scale = monitor.scale_factor();
+    (1.25..=2.0).contains(&scale)
+}
+
+fn display_size_mul(monitor: &tauri::Monitor) -> f64 {
+    if is_27inch_4k_class(monitor) {
+        SIZE_LARGE_4K_BOOST
+    } else {
+        1.0
+    }
+}
+
+fn mode_logical_size(mode: &AppMode, monitor: Option<&tauri::Monitor>) -> (f64, f64) {
+    let (bw, bh) = base_mode_size(mode);
+    let mul = monitor.map(display_size_mul).unwrap_or(1.0);
+    ((bw * mul).round(), (bh * mul).round())
 }
 
 /// 右下角默认位：离边有呼吸空间，避开任务栏，别贴死屏幕角。
@@ -114,12 +243,13 @@ fn pick_monitor_for_point(
 }
 
 fn apply_size_and_pos(win: &tauri::WebviewWindow, mode: &AppMode, x: i32, y: i32) {
-    let (lw, lh) = mode_logical_size(mode);
+    let monitor = win.current_monitor().ok().flatten();
+    let (lw, lh) = mode_logical_size(mode, monitor.as_ref());
     let scale = win.scale_factor().unwrap_or(1.0);
     let w = (lw * scale).round() as i32;
     let h = (lh * scale).round() as i32;
-    let (cx, cy) = if let Ok(Some(m)) = win.current_monitor() {
-        clamp_on_monitor(&m, x, y, w, h)
+    let (cx, cy) = if let Some(ref m) = monitor {
+        clamp_on_monitor(m, x, y, w, h)
     } else {
         (x, y)
     };
@@ -128,12 +258,12 @@ fn apply_size_and_pos(win: &tauri::WebviewWindow, mode: &AppMode, x: i32, y: i32
 }
 
 fn place_default_bottom_right(win: &tauri::WebviewWindow, mode: &AppMode) {
-    let (lw, lh) = mode_logical_size(mode);
     let monitor = win
         .current_monitor()
         .ok()
         .flatten()
         .or_else(|| win.primary_monitor().ok().flatten());
+    let (lw, lh) = mode_logical_size(mode, monitor.as_ref());
     let Some(monitor) = monitor else {
         let _ = win.set_size(tauri::LogicalSize::new(lw, lh));
         return;
@@ -172,16 +302,16 @@ fn save_window_state(app: &AppHandle) {
 
 /// 启动：有上次位置就还原（并夹回屏幕内），否则右下角默认位。
 fn restore_or_default(app: &AppHandle, win: &tauri::WebviewWindow, mode: &AppMode) {
-    let (lw, lh) = mode_logical_size(mode);
     let scale = win.scale_factor().unwrap_or(1.0);
-    let w = (lw * scale).round() as i32;
-    let h = (lh * scale).round() as i32;
 
     if let Some(st) = load_window_state(app) {
-        let monitor = pick_monitor_for_point(app, st.x + w / 2, st.y + h / 2)
+        let probe_monitor = pick_monitor_for_point(app, st.x + 40, st.y + 40)
             .or_else(|| win.current_monitor().ok().flatten())
             .or_else(|| app.primary_monitor().ok().flatten());
-        if let Some(m) = monitor {
+        let (lw, lh) = mode_logical_size(mode, probe_monitor.as_ref());
+        let w = (lw * scale).round() as i32;
+        let h = (lh * scale).round() as i32;
+        if let Some(m) = probe_monitor {
             let (x, y) = clamp_on_monitor(&m, st.x, st.y, w, h);
             apply_size_and_pos(win, mode, x, y);
             return;
@@ -332,6 +462,17 @@ async fn resize_main(app: AppHandle, width: f64, height: f64) -> Result<(), Stri
     Ok(())
 }
 
+/// Apply play-mode default size (70% base, ×1.5 on ~27″ 4K). Used by frontend boot / HMR.
+#[tauri::command]
+async fn apply_default_main_size(app: AppHandle) -> Result<(), String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
+    resize_in_place(&win, &AppMode::Play);
+    save_window_state(&app);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -346,6 +487,7 @@ pub fn run() {
             load_pet_config,
             save_pet_config,
             resize_main,
+            apply_default_main_size,
             hit::set_hit_regions,
             llm::load_llm_config,
             llm::save_llm_config,

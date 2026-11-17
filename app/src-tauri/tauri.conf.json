@@ -16,8 +16,8 @@
         "label": "main",
         "title": "Desk Pet",
         "url": "index.html",
-        "width": 200,
-        "height": 236,
+        "width": 140,
+        "height": 165,
         "resizable": false,
         "decorations": false,
         "transparent": true,
@@ -40,7 +40,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
