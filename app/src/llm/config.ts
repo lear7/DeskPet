@@ -48,6 +48,7 @@ export function mergeLlmConfig(raw: unknown): LlmConfig {
   const providers = isPlain(raw) && Array.isArray(raw.providers) ? raw.providers : [];
   return {
     ...merged,
+    stt: { mode: merged.stt.mode === "off" ? "off" : "system" },
     providers: providers.map(normalizeProvider).filter((p): p is LlmProvider => p !== null),
   };
 }

@@ -12,9 +12,10 @@
       <div id="bubble" hidden></div>
       <canvas id="pet-canvas" aria-label="桌面宠物"></canvas>
       <div id="hud">
-        <div class="menu" role="menu">
+        <span id="call-status" role="status" hidden></span>
+                <div class="menu" role="group" aria-label="互动方式">
           <button id="talk-btn" type="button" title="学说话开关">听</button>
-          <button id="chat-btn" type="button" title="点一下持续对话，按住说话">说</button>
+          <button id="chat-btn" type="button" aria-label="开始连续语音对话" aria-pressed="false" title="点一下开始连续对话；长按只问一句">说</button>
           <button id="kbd-btn" type="button" title="打字聊天">键</button>
         </div>
       </div>

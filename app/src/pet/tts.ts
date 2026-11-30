@@ -1,23 +1,8 @@
-/**
- * 朗读：Web Speech（系统语音）+ 供应商 TTS（base64 mp3 → WebAudio）。
- * - speakText / warmVoices：旧接口，保持不变。
- * - TtsQueue：按句排队朗读，可取消、可等待空闲，并提供 0~1 的说话音量。
- */
-import { base64ToBytes } from "../audio/wav";
-import { getAudioContext, resumeAudioContext } from "../audio/context";
-import { synthesizeSpeech } from "../llm/client";
-
-/* ---------- 系统语音 ---------- */
-
-/** 优先级从高到低；都没有再退回任意中文语音 */
-const PREFERRED_VOICES: readonly RegExp[] = [
-  /xiaoxiao/i,
-  /xiaoyi/i,
-  /yunxi/i,
-  /huihui/i,
-  /yaoyao/i,
-  /hanhan|zhiwei|yunyang|yunxia|kangkang|tracy|danny/i,
-];
+/** 分句朗读只使用 Web Speech 明确标记为本机的中文语音。 */
+const VOICE_WAIT_MS = 1500;
+const NO_VOICE = "请在 Windows 语音设置中安装中文语音后重试。";
+const PLAY_FAILED = "朗读失败，请检查声音输出设备后重试。";
+class SpeechError extends Error {}
 
 export interface SystemVoiceInfo {
   name: string;
@@ -27,163 +12,153 @@ export interface SystemVoiceInfo {
   local: boolean;
 }
 
-function hasSpeech(): boolean {
-  return typeof window !== "undefined" && "speechSynthesis" in window;
+function systemSynth(): SpeechSynthesis | undefined {
+  return typeof window === "undefined" ? undefined : window.speechSynthesis;
 }
 
-function isZh(v: SpeechSynthesisVoice): boolean {
-  return v.lang.toLowerCase().startsWith("zh") || /chinese|中文|普通话/i.test(v.name);
+function localChineseVoices(synth: SpeechSynthesis): SpeechSynthesisVoice[] {
+  return synth.getVoices().filter((v) => v.localService === true && /^(zh|cmn|yue)(?:[-_]|$)/i.test(v.lang));
+}
+
+function preferredVoice(voices: SpeechSynthesisVoice[], name?: string): SpeechSynthesisVoice | undefined {
+  const want = name?.trim().toLowerCase();
+  if (want) {
+    const hit = voices.find((v) => v.name.toLowerCase() === want || v.voiceURI.toLowerCase() === want)
+      ?? voices.find((v) => v.name.toLowerCase().includes(want));
+    if (hit) return hit;
+  }
+  return voices.find((v) => /^zh[-_]CN$/i.test(v.lang)) ?? voices[0];
 }
 
 export function pickSystemVoice(name?: string): SpeechSynthesisVoice | undefined {
-  if (!hasSpeech()) return undefined;
-  const voices = window.speechSynthesis.getVoices();
-  if (voices.length === 0) return undefined;
-
-  const want = name?.trim().toLowerCase();
-  if (want) {
-    const hit =
-      voices.find((v) => v.name.toLowerCase() === want || v.voiceURI.toLowerCase() === want) ??
-      voices.find((v) => v.name.toLowerCase().includes(want));
-    if (hit) return hit;
-  }
-
-  const zh = voices.filter(isZh);
-  for (const re of PREFERRED_VOICES) {
-    const hit = zh.find((v) => re.test(v.name));
-    if (hit) return hit;
-  }
-  return zh.find((v) => v.lang.toLowerCase().replace("_", "-") === "zh-cn") ?? zh[0];
+  const synth = systemSynth();
+  return synth && preferredVoice(localChineseVoices(synth), name);
 }
 
-/** 列出系统语音（中文排前面）；语音列表是异步加载的，必要时最多等 1.5 秒。 */
-export async function listSystemVoices(): Promise<SystemVoiceInfo[]> {
-  if (!hasSpeech()) return [];
-  const synth = window.speechSynthesis;
-  let voices = synth.getVoices();
-  if (voices.length === 0) {
-    await new Promise<void>((resolve) => {
-      const done = () => {
-        synth.removeEventListener("voiceschanged", done);
-        resolve();
-      };
-      synth.addEventListener("voiceschanged", done);
-      window.setTimeout(done, 1500);
-    });
-    voices = synth.getVoices();
-  }
-  return voices
-    .map((v) => ({
-      name: v.name,
-      lang: v.lang,
-      isChinese: isZh(v),
-      isDefault: v.default,
-      local: v.localService,
-    }))
-    .sort((a, b) => Number(b.isChinese) - Number(a.isChinese));
-}
+async function loadVoices(synth: SpeechSynthesis, signal?: AbortSignal): Promise<SpeechSynthesisVoice[]> {
+  const voices = localChineseVoices(synth);
+  if (voices.length || signal?.aborted) return voices;
 
-/** Browser / WebView2 speech — uses Windows 已安装中文语音。 */
-export function speakText(
-  text: string,
-  onBoundary?: (progress: number) => void,
-): Promise<void> {
-  return new Promise((resolve) => {
-    if (!hasSpeech()) {
-      resolve();
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = "zh-CN";
-    u.rate = 1.05;
-    u.pitch = 1.15;
-
-    const zh = pickSystemVoice();
-    if (zh) u.voice = zh;
-
-    const started = performance.now();
-    const approxMs = Math.max(1200, text.length * 220);
-    let raf = 0;
-    const pulse = () => {
-      const p = Math.min(1, (performance.now() - started) / approxMs);
-      onBoundary?.(0.35 + Math.abs(Math.sin(p * Math.PI * 8)) * 0.55);
-      if (p < 1) raf = requestAnimationFrame(pulse);
+  // 列表可能分批到达，先出现在线音色时仍要等本机语音。
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      synth.removeEventListener?.("voiceschanged", changed);
+      signal?.removeEventListener("abort", abort);
     };
-    raf = requestAnimationFrame(pulse);
-
-    u.onend = () => {
-      cancelAnimationFrame(raf);
-      onBoundary?.(0);
-      resolve();
+    const abort = () => { cleanup(); resolve([]); };
+    const check = (last: boolean) => {
+      try {
+        const available = localChineseVoices(synth);
+        if (available.length || last) {
+          cleanup();
+          resolve(available);
+        }
+      } catch (err) {
+        cleanup();
+        reject(err);
+      }
     };
-    u.onerror = () => {
-      cancelAnimationFrame(raf);
-      onBoundary?.(0);
-      resolve();
-    };
-    window.speechSynthesis.speak(u);
+    const changed = () => check(false);
+    const timer = window.setTimeout(() => check(true), VOICE_WAIT_MS);
+    synth.addEventListener?.("voiceschanged", changed);
+    signal?.addEventListener("abort", abort, { once: true });
   });
 }
 
-/** Chrome/Edge often load voices async. */
-export function warmVoices() {
-  if (!hasSpeech()) return;
-  window.speechSynthesis.getVoices();
-  window.speechSynthesis.onvoiceschanged = () => {
-    window.speechSynthesis.getVoices();
-  };
+export async function listSystemVoices(): Promise<SystemVoiceInfo[]> {
+  const synth = systemSynth();
+  if (!synth) return [];
+  return (await loadVoices(synth)).map((v) => ({
+    name: v.name, lang: v.lang, isChinese: true, isDefault: v.default, local: true,
+  }));
 }
 
-/* ---------- 分句队列 ---------- */
+export function warmVoices(): void {
+  systemSynth()?.getVoices();
+}
 
 export interface TtsQueueOptions {
-  mode: "system" | "provider";
-  /** 系统语音名（可模糊匹配）；空 = 自动选中文语音 */
-  voiceName: string;
   rate: number;
   pitch: number;
   volume: number;
 }
 
-interface Item {
-  text: string;
-  mode: "system" | "provider";
-  cancelled: boolean;
-  audio: Promise<AudioBuffer | null> | null;
-  /** cancel 时立即 resolve，避免一直等网络合成 */
-  cancelSignal: Promise<null>;
-  fireCancel: () => void;
+async function speakSystem(
+  text: string, opts: TtsQueueOptions, signal: AbortSignal, onLevel?: (v: number) => void,
+): Promise<void> {
+  const synth = systemSynth();
+  if (!synth || typeof SpeechSynthesisUtterance === "undefined") {
+    throw new SpeechError("系统朗读不可用，请更新 WebView2 后重试。");
+  }
+  const voice = preferredVoice(await loadVoices(synth, signal));
+  if (signal.aborted) return;
+  if (!voice) throw new SpeechError(NO_VOICE);
+
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = voice;
+  u.lang = voice.lang;
+  u.rate = opts.rate;
+  u.pitch = opts.pitch;
+  u.volume = opts.volume;
+
+  let kick = 0;
+  const started = performance.now();
+  u.onboundary = () => { kick = 1; };
+  const levelTimer = window.setInterval(() => {
+    const t = (performance.now() - started) / 1000;
+    kick *= 0.82;
+    onLevel?.(0.28 + 0.3 * Math.abs(Math.sin(t * 9)) + kick * 0.4);
+  }, 33);
+  let watchdog = 0;
+  let stop: () => void = () => {};
+  try {
+    await new Promise<void>((resolve, reject) => {
+      u.onend = () => resolve();
+      u.onerror = () => reject(new SpeechError(PLAY_FAILED));
+      // 部分系统不会在 cancel 后派发 end；先结算，忽略迟到的事件。
+      stop = () => { resolve(); synth.cancel(); };
+      signal.addEventListener("abort", stop, { once: true });
+      watchdog = window.setTimeout(() => {
+        reject(new SpeechError("朗读超时，请检查系统语音后重试。"));
+        synth.cancel();
+      }, 5000 + text.length * 600);
+      synth.speak(u);
+    });
+  } finally {
+    signal.removeEventListener("abort", stop);
+    window.clearTimeout(watchdog);
+    window.clearInterval(levelTimer);
+    u.onend = u.onerror = u.onboundary = null;
+  }
 }
 
-function cancelItem(it: Item) {
-  it.cancelled = true;
-  it.fireCancel();
+/** 旧入口保留覆盖上一句和音量回调的行为，无法朗读时 reject 中文错误。 */
+let legacySpeech: AbortController | undefined;
+export async function speakText(text: string, onBoundary?: (progress: number) => void): Promise<void> {
+  legacySpeech?.abort();
+  const current = new AbortController();
+  legacySpeech = current;
+  try {
+    if (text.trim()) await speakSystem(text, { rate: 1.05, pitch: 1.15, volume: 1 }, current.signal, onBoundary);
+  } catch (err) {
+    if (!current.signal.aborted) throw err instanceof SpeechError ? err : new SpeechError(PLAY_FAILED);
+  } finally {
+    if (legacySpeech === current) legacySpeech = undefined;
+    onBoundary?.(0);
+  }
 }
-
-interface Playing {
-  stop: () => void;
-}
-
-const LEVEL_INTERVAL_MS = 33;
 
 export class TtsQueue {
-  private opts: TtsQueueOptions = {
-    mode: "system",
-    voiceName: "",
-    rate: 1,
-    pitch: 1.15,
-    volume: 1,
-  };
-  private items: Item[] = [];
-  private current: Item | null = null;
-  private playing: Playing | null = null;
+  private opts: TtsQueueOptions = { rate: 1, pitch: 1.15, volume: 1 };
+  private items: string[] = [];
+  private current: AbortController | null = null;
   private running = false;
   private waiters: Array<() => void> = [];
   private levelCbs = new Set<(v: number) => void>();
   private startCbs = new Set<() => void>();
   private endCbs = new Set<() => void>();
-  private levelTimer = 0;
+  private errorCbs = new Set<(message: string) => void>();
 
   constructor(options: Partial<TtsQueueOptions> = {}) {
     this.setOptions(options);
@@ -205,6 +180,10 @@ export class TtsQueue {
     this.endCbs.add(cb);
     return () => this.endCbs.delete(cb);
   }
+  onError(cb: (message: string) => void): () => void {
+    this.errorCbs.add(cb);
+    return () => this.errorCbs.delete(cb);
+  }
 
   get busy(): boolean {
     return this.running || this.items.length > 0;
@@ -213,31 +192,13 @@ export class TtsQueue {
   enqueue(sentence: string): void {
     const text = sentence.trim();
     if (!text) return;
-    let fire: () => void = () => {};
-    const cancelSignal = new Promise<null>((resolve) => {
-      fire = () => resolve(null);
-    });
-    const item: Item = {
-      text,
-      mode: this.opts.mode,
-      cancelled: false,
-      audio: null,
-      cancelSignal,
-      fireCancel: fire,
-    };
-    // 供应商模式：入队即开始合成，当前句播放时下一句已经在路上
-    if (item.mode === "provider") item.audio = this.fetchAudio(item);
-    this.items.push(item);
+    this.items.push(text);
     if (!this.running) void this.run();
   }
 
-  /** 停止当前朗读并清空队列。 */
   cancel(): void {
-    for (const it of this.items) cancelItem(it);
     this.items = [];
-    if (this.current) cancelItem(this.current);
-    this.playing?.stop();
-    if (hasSpeech()) window.speechSynthesis.cancel();
+    this.current?.abort();
   }
 
   whenIdle(): Promise<void> {
@@ -246,191 +207,34 @@ export class TtsQueue {
   }
 
   private emitLevel(v: number) {
-    const x = Math.max(0, Math.min(1, v));
-    for (const cb of this.levelCbs) cb(x);
+    for (const cb of this.levelCbs) cb(v);
   }
 
   private async run(): Promise<void> {
     this.running = true;
-    for (const cb of this.startCbs) cb();
     try {
+      for (const cb of this.startCbs) cb();
       while (this.items.length > 0) {
-        const item = this.items.shift()!;
-        this.current = item;
+        const text = this.items.shift()!;
+        const current = new AbortController();
+        this.current = current;
         try {
-          await this.speak(item);
-        } catch (e) {
-          console.warn("朗读失败", e);
+          await speakSystem(text, this.opts, current.signal, (v) => this.emitLevel(v));
+        } catch (err) {
+          if (current.signal.aborted) continue;
+          this.items = [];
+          const message = err instanceof SpeechError ? err.message : PLAY_FAILED;
+          if (!this.errorCbs.size) console.warn(message);
+          for (const cb of this.errorCbs) cb(message);
         }
-        this.current = null;
-        this.playing = null;
       }
     } finally {
-      this.running = false;
       this.current = null;
-      this.stopLevelTimer();
+      this.running = false;
+      const waiters = this.waiters.splice(0);
       this.emitLevel(0);
       for (const cb of this.endCbs) cb();
-      const ws = this.waiters;
-      this.waiters = [];
-      for (const w of ws) w();
+      for (const resolve of waiters) resolve();
     }
-  }
-
-  private async speak(item: Item): Promise<void> {
-    if (item.cancelled) return;
-    if (item.mode === "provider" && item.audio) {
-      const buf = await Promise.race([item.audio, item.cancelSignal]);
-      if (item.cancelled) return;
-      if (buf) {
-        await this.playBuffer(item, buf);
-        return;
-      }
-    }
-    await this.speakSystem(item);
-  }
-
-  private async fetchAudio(item: Item): Promise<AudioBuffer | null> {
-    try {
-      const b64 = await synthesizeSpeech(item.text);
-      if (item.cancelled) return null;
-      const bytes = base64ToBytes(b64);
-      const ab = bytes.buffer.slice(
-        bytes.byteOffset,
-        bytes.byteOffset + bytes.byteLength,
-      ) as ArrayBuffer;
-      return await getAudioContext().decodeAudioData(ab);
-    } catch (e) {
-      console.warn("供应商语音合成失败，改用系统语音", e);
-      return null;
-    }
-  }
-
-  private startLevelTimer(sample: () => number) {
-    this.stopLevelTimer();
-    this.levelTimer = window.setInterval(() => this.emitLevel(sample()), LEVEL_INTERVAL_MS);
-  }
-
-  private stopLevelTimer() {
-    if (this.levelTimer) {
-      window.clearInterval(this.levelTimer);
-      this.levelTimer = 0;
-    }
-  }
-
-  private async playBuffer(item: Item, buffer: AudioBuffer): Promise<void> {
-    const ctx = await resumeAudioContext();
-    if (item.cancelled) return;
-
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 1024;
-    const gain = ctx.createGain();
-    gain.gain.value = this.opts.volume;
-    src.connect(analyser);
-    analyser.connect(gain);
-    gain.connect(ctx.destination);
-
-    const data = new Uint8Array(analyser.fftSize);
-    let smooth = 0;
-    this.startLevelTimer(() => {
-      analyser.getByteTimeDomainData(data);
-      let sum = 0;
-      for (let i = 0; i < data.length; i++) {
-        const v = (data[i]! - 128) / 128;
-        sum += v * v;
-      }
-      const raw = Math.min(1, Math.sqrt(sum / data.length) * 4);
-      smooth = raw > smooth ? raw : smooth * 0.8 + raw * 0.2;
-      return smooth;
-    });
-
-    await new Promise<void>((resolve) => {
-      let finished = false;
-      const done = () => {
-        if (finished) return;
-        finished = true;
-        this.stopLevelTimer();
-        try {
-          src.disconnect();
-          analyser.disconnect();
-          gain.disconnect();
-        } catch {
-          /* ignore */
-        }
-        resolve();
-      };
-      this.playing = {
-        stop: () => {
-          try {
-            src.stop();
-          } catch {
-            /* 还没 start */
-          }
-          done();
-        },
-      };
-      src.onended = done;
-      src.start();
-    });
-  }
-
-  private speakSystem(item: Item): Promise<void> {
-    return new Promise((resolve) => {
-      if (!hasSpeech()) {
-        resolve();
-        return;
-      }
-      const synth = window.speechSynthesis;
-      const u = new SpeechSynthesisUtterance(item.text);
-      u.lang = "zh-CN";
-      u.rate = this.opts.rate;
-      u.pitch = this.opts.pitch;
-      u.volume = this.opts.volume;
-      const voice = pickSystemVoice(this.opts.voiceName);
-      if (voice) {
-        u.voice = voice;
-        u.lang = voice.lang || "zh-CN";
-      }
-
-      // 没有真实音量可取：基线起伏 + 词边界时顶一下
-      let kick = 0;
-      const t0 = performance.now();
-      u.onboundary = () => {
-        kick = 1;
-      };
-      this.startLevelTimer(() => {
-        const t = (performance.now() - t0) / 1000;
-        kick *= 0.82;
-        const base = 0.28 + 0.3 * Math.abs(Math.sin(t * 9));
-        return Math.min(1, base + kick * 0.4);
-      });
-
-      let finished = false;
-      let watchdog = 0;
-      const done = () => {
-        if (finished) return;
-        finished = true;
-        window.clearTimeout(watchdog);
-        this.stopLevelTimer();
-        resolve();
-      };
-      // 个别引擎会吞掉 onend，兜底超时
-      watchdog = window.setTimeout(() => {
-        synth.cancel();
-        done();
-      }, 5000 + item.text.length * 600);
-
-      this.playing = {
-        stop: () => {
-          synth.cancel();
-          done();
-        },
-      };
-      u.onend = done;
-      u.onerror = done;
-      synth.speak(u);
-    });
   }
 }

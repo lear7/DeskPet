@@ -1,24 +1,40 @@
-import { listSystemVoices } from "../pet/tts";
+
 import { clearHistory, importChatbox, listModels, testProvider } from "./client";
 import { loadLlmConfig, mergeLlmConfig, saveLlmConfig } from "./config";
 import { DEFAULT_CHATBOX_DIR, type ApiType, type LlmConfig, type LlmProvider } from "./types";
 
 const TEMPLATE = `
-<div class="llm-sec">供应商</div>
 <div class="field">
-  <label for="llm-active">当前供应商</label>
-  <select id="llm-active"></select>
-  <div class="llm-btns">
-    <button type="button" class="mini" id="llm-add">添加</button>
-    <button type="button" class="mini danger" id="llm-del">删除</button>
+  <label class="check"><input id="llm-voice-chat" type="checkbox" aria-describedby="llm-voice-flow" />启用语音对话</label>
+  <p class="hint-inline" id="llm-voice-flow"><strong>新版 · Windows 本机听写</strong><br />本机将语音转成文字，发送文字给当前聊天供应商，再在本机朗读回复。</p>
+</div>
+<div class="field">
+  <label class="check"><input id="llm-kid" type="checkbox" /><strong>儿童保护</strong>（短句和安全过滤）</label>
+</div>
+<div class="row2">
+  <div class="field">
+    <label for="llm-active">当前聊天供应商</label>
+    <select id="llm-active"></select>
+  </div>
+  <div class="field">
+    <label for="llm-p-model">模型</label>
+    <input id="llm-p-model" type="text" list="llm-models" autocomplete="off" spellcheck="false" />
+    <datalist id="llm-models"></datalist>
   </div>
 </div>
-<div id="llm-editor">
-  <div class="field">
-    <label for="llm-p-name">名称</label>
-    <input id="llm-p-name" type="text" maxlength="40" />
-  </div>
-  <div class="row2">
+<button type="button" class="mini" id="llm-test">测试连接</button>
+<p class="llm-msg" id="llm-action-msg" role="status"></p>
+<details class="panel nested">
+  <summary>连接设置（添加或编辑供应商）</summary>
+  <div class="panel-body">
+    <div class="llm-btns">
+      <button type="button" class="mini" id="llm-add">添加</button>
+      <button type="button" class="mini danger" id="llm-del">删除</button>
+    </div>
+    <div class="field">
+      <label for="llm-p-name">名称</label>
+      <input id="llm-p-name" type="text" maxlength="40" />
+    </div>
     <div class="field">
       <label for="llm-p-type">协议</label>
       <select id="llm-p-type">
@@ -27,123 +43,44 @@ const TEMPLATE = `
       </select>
     </div>
     <div class="field">
-      <label for="llm-p-model">模型</label>
-      <input id="llm-p-model" type="text" list="llm-models" autocomplete="off" spellcheck="false" />
-      <datalist id="llm-models"></datalist>
+      <label for="llm-p-url">接口地址</label>
+      <input id="llm-p-url" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" />
+    </div>
+    <div class="field">
+      <label for="llm-p-key">API Key</label>
+      <input id="llm-p-key" type="password" autocomplete="off" spellcheck="false" />
+      <p class="hint-inline">连接设置自动保存。已保存的密钥只显示前几位。</p>
+    </div>
+    <button type="button" class="mini" id="llm-fetch">拉取模型</button>
+    <div class="field llm-import">
+      <label for="llm-dir">从 ChatBox 导入</label>
+      <div class="llm-inline">
+        <input id="llm-dir" type="text" spellcheck="false" />
+        <button type="button" class="mini" id="llm-import">导入</button>
+      </div>
+    </div>
+    <div class="field">
+      <label class="check"><input id="llm-proxy-on" type="checkbox" />使用代理</label>
+      <label for="llm-proxy">代理地址</label>
+      <input id="llm-proxy" type="text" placeholder="http://127.0.0.1:7890" spellcheck="false" />
     </div>
   </div>
-  <div class="field">
-    <label for="llm-p-url">接口地址</label>
-    <input id="llm-p-url" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" />
-  </div>
-  <div class="field">
-    <label for="llm-p-key">API Key</label>
-    <input id="llm-p-key" type="password" autocomplete="off" spellcheck="false" />
-    <p class="hint-inline">已保存的密钥只显示前几位，不改就保持原样</p>
-  </div>
-  <div class="llm-btns">
-    <button type="button" class="mini" id="llm-fetch">拉取模型</button>
-    <button type="button" class="mini" id="llm-test">测试连接</button>
-  </div>
-  <p class="llm-msg" id="llm-action-msg" aria-live="polite"></p>
-</div>
-<div class="field llm-import">
-  <label for="llm-dir">从 ChatBox 导入</label>
-  <div class="llm-inline">
-    <input id="llm-dir" type="text" spellcheck="false" />
-    <button type="button" class="mini" id="llm-import">导入</button>
-  </div>
-</div>
+</details>
 
-<div class="llm-sec">对话</div>
-<div class="field">
-  <label for="llm-pet">宠物名字</label>
-  <input id="llm-pet" type="text" maxlength="12" />
-</div>
-<div class="field">
-  <label for="llm-prompt">额外人设 / 系统提示词</label>
-  <textarea id="llm-prompt" rows="3" maxlength="2000" spellcheck="false"></textarea>
-</div>
-<div class="field">
-  <label class="check"><input id="llm-kid" type="checkbox" />儿童模式（短句 + 安全过滤）</label>
-</div>
-<div class="row2">
-  <div class="field">
-    <label for="llm-hist">记忆条数</label>
-    <input id="llm-hist" type="number" min="2" max="100" step="1" />
+<details class="panel nested">
+  <summary>宠物对话偏好</summary>
+  <div class="panel-body">
+    <div class="field">
+      <label for="llm-pet">宠物名字</label>
+      <input id="llm-pet" type="text" maxlength="12" />
+    </div>
+    <div class="field">
+      <label for="llm-prompt">额外人设 / 系统提示词</label>
+      <textarea id="llm-prompt" rows="3" maxlength="2000" spellcheck="false"></textarea>
+    </div>
+    <button type="button" class="mini" id="llm-clear">清空对话记忆</button>
   </div>
-  <div class="field">
-    <label for="llm-tokens">最大回复长度</label>
-    <input id="llm-tokens" type="number" min="50" max="8000" step="50" />
-  </div>
-</div>
-<div class="row2">
-  <div class="field">
-    <label for="llm-temp">温度 <span id="llm-temp-val"></span></label>
-    <input id="llm-temp" type="range" min="0" max="2" step="0.1" />
-  </div>
-  <div class="field">
-    <label for="llm-reason">推理强度</label>
-    <select id="llm-reason">
-      <option value="">默认</option>
-      <option value="low">低</option>
-      <option value="medium">中</option>
-      <option value="high">高</option>
-    </select>
-  </div>
-</div>
-
-<div class="llm-sec">网络代理</div>
-<div class="field">
-  <label class="check"><input id="llm-proxy-on" type="checkbox" />使用代理</label>
-</div>
-<div class="field">
-  <input id="llm-proxy" type="text" placeholder="http://127.0.0.1:7890" spellcheck="false" />
-</div>
-
-<div class="llm-sec">语音识别（听）</div>
-<div class="row2">
-  <div class="field">
-    <label for="llm-stt-mode">模式</label>
-    <select id="llm-stt-mode">
-      <option value="provider">供应商</option>
-      <option value="off">关闭（只打字）</option>
-    </select>
-  </div>
-  <div class="field">
-    <label for="llm-stt-lang">语言</label>
-    <input id="llm-stt-lang" type="text" maxlength="8" placeholder="zh" />
-  </div>
-</div>
-<div class="field">
-  <label for="llm-stt-model">识别模型</label>
-  <input id="llm-stt-model" type="text" placeholder="whisper-1" spellcheck="false" />
-  <p class="hint-inline">需要供应商支持 /audio/transcriptions，不支持就关闭，改用打字</p>
-</div>
-
-<div class="llm-sec">朗读（说）</div>
-<div class="row2">
-  <div class="field">
-    <label for="llm-tts-mode">模式</label>
-    <select id="llm-tts-mode">
-      <option value="system">系统语音</option>
-      <option value="provider">供应商</option>
-    </select>
-  </div>
-  <div class="field">
-    <label for="llm-tts-voice">声音</label>
-    <select id="llm-tts-voice-sys"></select>
-    <input id="llm-tts-voice" type="text" placeholder="alloy" spellcheck="false" />
-  </div>
-</div>
-<div class="field" id="llm-tts-model-row">
-  <label for="llm-tts-model">朗读模型</label>
-  <input id="llm-tts-model" type="text" placeholder="gpt-4o-mini-tts" spellcheck="false" />
-</div>
-
-<div class="llm-foot">
-  <button type="button" class="mini" id="llm-clear">清空对话记忆</button>
-</div>
+</details>
 <p class="llm-msg" id="llm-msg" aria-live="polite"></p>
 `;
 
@@ -151,10 +88,6 @@ function el<T extends HTMLElement = HTMLInputElement>(id: string): T {
   return document.getElementById(id) as T;
 }
 
-function clamp(v: number, lo: number, hi: number, fallback: number): number {
-  if (!Number.isFinite(v)) return fallback;
-  return Math.min(hi, Math.max(lo, v));
-}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -176,7 +109,7 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
   container.innerHTML = TEMPLATE;
 
   let cfg: LlmConfig = mergeLlmConfig(null);
-  let systemVoices: string[] = [];
+
   let msgTimer = 0;
   let actionMsgTimer = 0;
   let delArmed = 0;
@@ -202,7 +135,7 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
 
   const msg = (text: string, kind: "" | "ok" | "err" = "", sticky = false) =>
     setMsg("llm-msg", text, kind, sticky);
-  /** 拉取 / 测试：显示在按钮正下方，避免滚到页面底部才看见 */
+
   const actionMsg = (text: string, kind: "" | "ok" | "err" = "", sticky = false) =>
     setMsg("llm-action-msg", text, kind, sticky);
 
@@ -233,7 +166,7 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
     if (cfg.providers.length === 0) {
       const o = document.createElement("option");
       o.value = "";
-      o.textContent = "（还没有，点添加或导入）";
+      o.textContent = "请在连接设置中添加";
       sel.appendChild(o);
       sel.disabled = true;
       return;
@@ -250,7 +183,7 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
 
   function fillProvider() {
     const p = current();
-    el("llm-editor").classList.toggle("disabled", !p);
+
     for (const id of ["llm-p-name", "llm-p-type", "llm-p-model", "llm-p-url", "llm-p-key", "llm-fetch", "llm-test", "llm-del"]) {
       (el(id) as HTMLInputElement).disabled = !p;
     }
@@ -275,26 +208,6 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
     }
   }
 
-  const fillTtsVoice = () => {
-    const sys = cfg.tts.mode === "system";
-    const sel = el<HTMLSelectElement>("llm-tts-voice-sys");
-    sel.hidden = !sys;
-    el("llm-tts-voice").hidden = sys;
-    el("llm-tts-model-row").hidden = sys;
-    sel.innerHTML = "";
-    const auto = document.createElement("option");
-    auto.value = "";
-    auto.textContent = "自动（中文优先）";
-    sel.appendChild(auto);
-    for (const name of systemVoices) {
-      const o = document.createElement("option");
-      o.value = name;
-      o.textContent = name;
-      sel.appendChild(o);
-    }
-    sel.value = systemVoices.includes(cfg.tts.voice) ? cfg.tts.voice : "";
-    el("llm-tts-voice").value = cfg.tts.voice;
-  };
 
   const fillAll = () => {
     fillActive();
@@ -302,19 +215,10 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
     el("llm-pet").value = cfg.petName;
     el<HTMLTextAreaElement>("llm-prompt").value = cfg.systemPrompt;
     el("llm-kid").checked = cfg.kidSafe;
-    el("llm-hist").value = String(cfg.maxHistory);
-    el("llm-tokens").value = String(cfg.maxTokens);
-    el("llm-temp").value = String(cfg.temperature);
-    el("llm-temp-val").textContent = cfg.temperature.toFixed(1);
-    el<HTMLSelectElement>("llm-reason").value = cfg.reasoningLevel;
+
     el("llm-proxy-on").checked = cfg.proxyEnabled;
     el("llm-proxy").value = cfg.proxy;
-    el<HTMLSelectElement>("llm-stt-mode").value = cfg.stt.mode;
-    el("llm-stt-lang").value = cfg.stt.language;
-    el("llm-stt-model").value = cfg.stt.model;
-    el<HTMLSelectElement>("llm-tts-mode").value = cfg.tts.mode;
-    el("llm-tts-model").value = cfg.tts.model;
-    fillTtsVoice();
+    el("llm-voice-chat").checked = cfg.stt.mode === "system";
   };
 
   const reload = async () => {
@@ -325,21 +229,15 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
   el("llm-dir").value = DEFAULT_CHATBOX_DIR;
 
   try {
-    cfg = await loadLlmConfig();
+    await reload();
   } catch (e) {
+    fillAll();
     msg(errText(e), "err", true);
   }
-  fillAll();
 
-  void listSystemVoices()
-    .then((list) => {
-      systemVoices = list.map((v) => v.name);
-      fillTtsVoice();
-    })
-    .catch(() => {});
 
-  const onChange = (id: string, fn: () => void, evt: "change" | "input" = "change") => {
-    el(id).addEventListener(evt, () => {
+  const onChange = (id: string, fn: () => void) => {
+    el(id).addEventListener("change", () => {
       fn();
       void save();
     });
@@ -506,34 +404,10 @@ export async function mountLlmPanel(container: HTMLElement): Promise<void> {
   onChange("llm-pet", () => (cfg.petName = el("llm-pet").value.trim() || "小豆"));
   onChange("llm-prompt", () => (cfg.systemPrompt = el<HTMLTextAreaElement>("llm-prompt").value.trim()));
   onChange("llm-kid", () => (cfg.kidSafe = el("llm-kid").checked));
-  onChange("llm-hist", () => {
-    cfg.maxHistory = Math.round(clamp(Number(el("llm-hist").value), 2, 100, cfg.maxHistory));
-    el("llm-hist").value = String(cfg.maxHistory);
-  });
-  onChange("llm-tokens", () => {
-    cfg.maxTokens = Math.round(clamp(Number(el("llm-tokens").value), 50, 8000, cfg.maxTokens));
-    el("llm-tokens").value = String(cfg.maxTokens);
-  });
-  el("llm-temp").addEventListener("input", () => {
-    el("llm-temp-val").textContent = Number(el("llm-temp").value).toFixed(1);
-  });
-  onChange("llm-temp", () => (cfg.temperature = clamp(Number(el("llm-temp").value), 0, 2, cfg.temperature)));
-  onChange("llm-reason", () => (cfg.reasoningLevel = el<HTMLSelectElement>("llm-reason").value));
+
   onChange("llm-proxy-on", () => (cfg.proxyEnabled = el("llm-proxy-on").checked));
   onChange("llm-proxy", () => (cfg.proxy = el("llm-proxy").value.trim()));
-  onChange("llm-stt-mode", () => (cfg.stt.mode = el<HTMLSelectElement>("llm-stt-mode").value as LlmConfig["stt"]["mode"]));
-  onChange("llm-stt-lang", () => (cfg.stt.language = el("llm-stt-lang").value.trim()));
-  onChange("llm-stt-model", () => (cfg.stt.model = el("llm-stt-model").value.trim()));
-  onChange("llm-tts-mode", () => {
-    cfg.tts.mode = el<HTMLSelectElement>("llm-tts-mode").value as LlmConfig["tts"]["mode"];
-    if (cfg.tts.mode === "system") {
-      if (!systemVoices.includes(cfg.tts.voice)) cfg.tts.voice = "";
-    } else if (!cfg.tts.voice) {
-      cfg.tts.voice = "alloy";
-    }
-    fillTtsVoice();
+  onChange("llm-voice-chat", () => {
+    cfg.stt.mode = el("llm-voice-chat").checked ? "system" : "off";
   });
-  onChange("llm-tts-voice-sys", () => (cfg.tts.voice = el<HTMLSelectElement>("llm-tts-voice-sys").value));
-  onChange("llm-tts-voice", () => (cfg.tts.voice = el("llm-tts-voice").value.trim()));
-  onChange("llm-tts-model", () => (cfg.tts.model = el("llm-tts-model").value.trim()));
 }

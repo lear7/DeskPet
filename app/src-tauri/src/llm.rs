@@ -1,7 +1,6 @@
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use fernet::Fernet;
 use futures_util::StreamExt;
-use reqwest::{multipart, Client, RequestBuilder, Response};
+use reqwest::{Client, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex, time::Duration};
@@ -46,41 +45,16 @@ impl Default for LlmProvider {
 #[serde(rename_all = "camelCase", default)]
 pub struct SttConfig {
     pub mode: String,
-    pub provider_id: String,
-    pub model: String,
-    pub language: String,
 }
 
 impl Default for SttConfig {
     fn default() -> Self {
         Self {
-            mode: "provider".into(),
-            provider_id: String::new(),
-            model: "whisper-1".into(),
-            language: "zh".into(),
-        }
-    }
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TtsConfig {
-    pub mode: String,
-    pub provider_id: String,
-    pub model: String,
-    pub voice: String,
-}
-
-impl Default for TtsConfig {
-    fn default() -> Self {
-        Self {
             mode: "system".into(),
-            provider_id: String::new(),
-            model: "gpt-4o-mini-tts".into(),
-            voice: "alloy".into(),
         }
     }
 }
+
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -97,7 +71,7 @@ pub struct LlmConfig {
     pub proxy: String,
     pub proxy_enabled: bool,
     pub stt: SttConfig,
-    pub tts: TtsConfig,
+
 }
 
 impl Default for LlmConfig {
@@ -115,7 +89,7 @@ impl Default for LlmConfig {
             proxy: String::new(),
             proxy_enabled: false,
             stt: SttConfig::default(),
-            tts: TtsConfig::default(),
+
         }
     }
 }
@@ -195,9 +169,13 @@ fn gen_id() -> String {
 }
 
 fn read_stored(app: &AppHandle) -> Result<LlmConfig, String> {
+    read_stored_config(app)
+}
+
+fn read_stored_config<T: serde::de::DeserializeOwned + Default>(app: &AppHandle) -> Result<T, String> {
     let path = data_path(app, "llm.json")?;
     if !path.exists() {
-        return Ok(LlmConfig::default());
+        return Ok(T::default());
     }
     let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     serde_json::from_str(&raw).map_err(|e| format!("llm.json 解析失败：{e}"))
@@ -227,10 +205,18 @@ fn normalize_api_type(t: &str) -> String {
     }
 }
 
+fn normalize_speech_modes(cfg: &mut LlmConfig) {
+    if cfg.stt.mode != "off" {
+        cfg.stt.mode = "system".into();
+    }
+
+}
+
 #[tauri::command]
 pub async fn load_llm_config(app: AppHandle) -> Result<LlmConfig, String> {
     let f = secret(&app)?;
     let mut cfg = read_stored(&app)?;
+    normalize_speech_modes(&mut cfg);
     for p in &mut cfg.providers {
         p.api_key = mask_key(&decrypt_key(&f, &p.api_key));
     }
@@ -242,6 +228,7 @@ pub async fn save_llm_config(app: AppHandle, config: LlmConfig) -> Result<(), St
     let f = secret(&app)?;
     let old = read_stored(&app).unwrap_or_default();
     let mut cfg = config;
+    normalize_speech_modes(&mut cfg);
     for p in &mut cfg.providers {
         p.id = p.id.trim().to_string();
         if p.id.is_empty() {
@@ -1016,73 +1003,25 @@ async fn list_models(cfg: &LlmConfig, p: &LlmProvider) -> Result<Vec<String>, St
 
 // ───────────────────────── 语音 ─────────────────────────
 
-fn audio_provider(cfg: &LlmConfig, provider_id: &str) -> Result<LlmProvider, String> {
-    resolve_provider(cfg, Some(provider_id))
-}
-
 #[tauri::command]
 pub async fn stt_transcribe(app: AppHandle, wav_base64: String) -> Result<String, String> {
-    let cfg = read_plain(&app)?;
-    let p = audio_provider(&cfg, &cfg.stt.provider_id)?;
-    if kind_of(&p) == Kind::Anthropic {
-        return Err("该供应商不支持语音识别，请在设置里选择 OpenAI 兼容的识别供应商".into());
-    }
-    let b64 = wav_base64.trim();
-    let b64 = b64.split_once("base64,").map_or(b64, |(_, rest)| rest);
-    let wav = B64.decode(b64).map_err(|e| format!("音频数据无效：{e}"))?;
-
-    let part = multipart::Part::bytes(wav)
-        .file_name("audio.wav")
-        .mime_str("audio/wav")
-        .map_err(|e| e.to_string())?;
-    let mut form = multipart::Form::new()
-        .part("file", part)
-        .text("model", cfg.stt.model.clone())
-        .text("response_format", "json");
-    if !cfg.stt.language.trim().is_empty() {
-        form = form.text("language", cfg.stt.language.trim().to_string());
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct SpeechSettings {
+        stt: SttConfig,
     }
 
-    let run = async {
-        let client = build_client(&cfg)?;
-        let url = format!("{}/audio/transcriptions", v1_base(&p.api_base_url));
-        let resp = client
-            .post(url)
-            .bearer_auth(&p.api_key)
-            .multipart(form)
-            .send()
-            .await
-            .map_err(|e| net_err(e).text())?;
-        let resp = check_status(resp).await.map_err(|e| e.text())?;
-        let v: Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("识别结果格式无法识别：{}", e.without_url()))?;
-        Ok::<String, String>(v["text"].as_str().unwrap_or_default().trim().to_string())
-    };
-    run.await.map_err(|m| scrub(&m, &p.api_key))
-}
-
-#[tauri::command]
-pub async fn tts_synthesize(app: AppHandle, text: String) -> Result<String, String> {
-    let cfg = read_plain(&app)?;
-    let p = audio_provider(&cfg, &cfg.tts.provider_id)?;
-    let run = async {
-        let client = build_client(&cfg)?;
-        let url = format!("{}/audio/speech", v1_base(&p.api_base_url));
-        let payload = json!({
-            "model": cfg.tts.model,
-            "input": text,
-            "voice": cfg.tts.voice,
-            "response_format": "mp3",
-        });
-        let resp = post_json(&client, &url, Kind::OpenAi, &p.api_key, &payload)
-            .await
-            .map_err(|e| e.text())?;
-        let bytes = resp.bytes().await.map_err(|e| net_err(e).text())?;
-        Ok::<String, String>(B64.encode(bytes))
-    };
-    run.await.map_err(|m| scrub(&m, &p.api_key))
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings: SpeechSettings = read_stored_config(&app)
+            .map_err(|_| "本机识别设置读取失败，请检查设置")?;
+        if settings.stt.mode == "off" {
+            return Err("本机识别已关闭，请在设置中开启");
+        }
+        crate::stt::transcribe(&wav_base64)
+    })
+    .await
+    .map_err(|_| crate::stt::FAILED)?
+    .map_err(String::from)
 }
 
 // ───────────────────────── 导入 ChatBox ─────────────────────────
@@ -1166,6 +1105,23 @@ pub async fn import_chatbox_config(app: AppHandle, dir: String) -> Result<Chatbo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_legacy_settings_drops_unused_speech_options() {
+        for (old, expected) in [("provider", "system"), ("off", "off")] {
+            let mut cfg: LlmConfig = serde_json::from_value(json!({
+                "activeProviderId": "chat", "maxHistory": 42,
+                "stt": { "mode": old, "model": "old", "providerId": "old" },
+                "tts": { "voice": "old" }
+            })).unwrap();
+            normalize_speech_modes(&mut cfg);
+            let saved = serde_json::to_value(cfg).unwrap();
+            assert_eq!(saved["stt"], json!({"mode": expected}));
+            assert!(saved.get("tts").is_none());
+            assert_eq!(saved["maxHistory"], 42);
+            assert_eq!(saved["activeProviderId"], "chat");
+        }
+    }
 
     #[test]
     fn openai_url() {

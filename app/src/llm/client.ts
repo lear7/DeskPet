@@ -134,10 +134,6 @@ export function transcribeWav(wavBase64: string): Promise<string> {
   return call<string>("stt_transcribe", { wavBase64 });
 }
 
-/** 返回 base64 的 mp3 */
-export function synthesizeSpeech(text: string): Promise<string> {
-  return call<string>("tts_synthesize", { text });
-}
 
 export function importChatbox(dir: string = DEFAULT_CHATBOX_DIR): Promise<ChatboxImportResult> {
   return call<ChatboxImportResult>("import_chatbox_config", { dir });

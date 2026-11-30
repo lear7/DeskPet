@@ -55,6 +55,9 @@ let sourceNode: MediaStreamAudioSourceNode | null = null;
 let processor: ScriptProcessorNode | null = null;
 let silentGain: GainNode | null = null;
 
+// 未传 owner 的旧接口属于复读玩具。旧回放的 resume 不能恢复通话的麦克风。
+let owner: symbol | undefined;
+let captureSeq = 0;
 let running = false;
 let paused = false;
 let capturing = false;
@@ -80,7 +83,7 @@ async function ensureMic(): Promise<MediaStream> {
     throw new Error("当前环境无法使用麦克风");
   }
   try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({
+    return await navigator.mediaDevices.getUserMedia({
       audio: {
         // 回放时减少把自己的声音再录进去
         echoCancellation: true,
@@ -100,7 +103,6 @@ async function ensureMic(): Promise<MediaStream> {
     }
     throw new Error("打不开麦克风");
   }
-  return mediaStream;
 }
 
 function teardownGraph() {
@@ -427,35 +429,47 @@ function applyOptions(o: CaptureOptions) {
 }
 
 /** 开始采集（已在采集则只替换回调）。麦克风失败会抛出带中文提示的 Error。 */
-export async function startCapture(o: CaptureOptions = {}): Promise<void> {
+export async function startCapture(o: CaptureOptions = {}, nextOwner?: symbol): Promise<void> {
+  const seq = ++captureSeq;
+  owner = nextOwner;
+  resetAll();
+  paused = false;
+  cooldownUntil = 0;
   if (running) {
     applyOptions(o);
     return;
   }
-  const stream = await ensureMic();
-  const ctx = await resumeAudioContext();
-
-  teardownGraph();
-  sampleRate = ctx.sampleRate;
-  resetAll();
-  paused = false;
-  cooldownUntil = 0;
-  applyOptions(o);
-
-  sourceNode = ctx.createMediaStreamSource(stream);
-  processor = ctx.createScriptProcessor(2048, 1, 1);
-  silentGain = ctx.createGain();
-  silentGain.gain.value = 0;
-  processor.onaudioprocess = onAudio;
-  sourceNode.connect(processor);
-  processor.connect(silentGain);
-  silentGain.connect(getAudioContext().destination);
-
-  running = true;
+  try {
+    const stream = await ensureMic();
+    if (seq !== captureSeq) {
+      if (stream !== mediaStream) stream.getTracks().forEach((track) => track.stop());
+      throw new DOMException("已取消", "AbortError");
+    }
+    mediaStream = stream;
+    const ctx = await resumeAudioContext();
+    if (seq !== captureSeq) throw new DOMException("已取消", "AbortError");
+    sampleRate = ctx.sampleRate;
+    applyOptions(o);
+    sourceNode = ctx.createMediaStreamSource(stream);
+    processor = ctx.createScriptProcessor(2048, 1, 1);
+    silentGain = ctx.createGain();
+    silentGain.gain.value = 0;
+    processor.onaudioprocess = onAudio;
+    sourceNode.connect(processor);
+    processor.connect(silentGain);
+    silentGain.connect(getAudioContext().destination);
+    running = true;
+  } catch (e) {
+    if (seq === captureSeq) releaseCapture(nextOwner);
+    throw e;
+  }
 }
 
 /** 停止采集并丢弃进行中的录音；麦克风流保留，下次启动更快。 */
-export function stopCapture(): void {
+export function stopCapture(by?: symbol): void {
+  if (by !== owner) return;
+  captureSeq++;
+  opts = {};
   running = false;
   paused = false;
   resetAll();
@@ -463,15 +477,17 @@ export function stopCapture(): void {
 }
 
 /** 停止采集并彻底关闭麦克风（系统的录音指示灯会熄灭）。 */
-export function releaseCapture(): void {
-  stopCapture();
+export function releaseCapture(by?: symbol): void {
+  if (by !== owner) return;
+  stopCapture(by);
+  owner = undefined;
   mediaStream?.getTracks().forEach((t) => t.stop());
   mediaStream = null;
 }
 
 /** 暂停自动检测（宠物说话时调用，避免听见自己）；丢弃进行中的录音。 */
-export function pause(): void {
-  if (!running) return;
+export function pause(by?: symbol): void {
+  if (by !== owner || !running) return;
   paused = true;
   capturing = false;
   samples = [];
@@ -481,7 +497,8 @@ export function pause(): void {
 }
 
 /** 恢复自动检测；cooldownMs 内仍忽略声音，吃掉扬声器尾音。 */
-export function resume(cooldownMs = COOLDOWN_MS): void {
+export function resume(cooldownMs = COOLDOWN_MS, by?: symbol): void {
+  if (by !== owner || !running) return;
   paused = false;
   cooldownUntil = performance.now() + Math.max(0, cooldownMs);
   if (!manual) {
@@ -523,8 +540,8 @@ export function finishUtteranceNow(): void {
   finishUtterance();
 }
 
-export function isCaptureRunning(): boolean {
-  return running;
+export function isCaptureRunning(by?: symbol): boolean {
+  return running && (by === undefined || by === owner);
 }
 export function isCapturePaused(): boolean {
   return paused;

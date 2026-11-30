@@ -31,6 +31,7 @@ const hud = document.getElementById("hud")!;
 const talkBtn = document.getElementById("talk-btn") as HTMLButtonElement;
 const chatBtn = document.getElementById("chat-btn") as HTMLButtonElement;
 const kbdBtn = document.getElementById("kbd-btn") as HTMLButtonElement;
+const callStatus = document.getElementById("call-status")!;
 const chatBar = document.getElementById("chat-bar")!;
 const chatInput = document.getElementById("chat-input") as HTMLInputElement;
 const chatSend = document.getElementById("chat-send") as HTMLButtonElement;
@@ -203,12 +204,26 @@ function syncTalkBtn() {
   canvas.classList.toggle("echo-on", echoOn);
 }
 
+const CALL_STATUS: Record<VoiceChatState, string> = {
+  idle: "正在打开麦克风", listening: "可以说话", hearing: "正在听",
+  transcribing: "正在识别", thinking: "正在想", speaking: "正在回答", error: "识别或对话出错",
+};
+
 function syncChatBtn() {
   const listening = voiceChat.isListening;
   chatBtn.classList.toggle("on", listening && !pttHeld);
   chatBtn.classList.toggle("hot", pttHeld);
   chatBtn.classList.toggle("busy", voiceChat.isBusy);
-  chatBtn.title = listening ? "对话中（点一下关闭，按住说话）" : "点一下持续对话，按住说话";
+  chatBtn.textContent = listening ? "挂断" : "说";
+  chatBtn.title = listening ? "结束连续对话并关闭麦克风" : "点一下开始连续对话；长按只问一句";
+  chatBtn.setAttribute("aria-label", chatBtn.title);
+  chatBtn.setAttribute("aria-pressed", String(listening));
+  callStatus.hidden = !listening;
+  if (listening) {
+    const label = CALL_STATUS[chatState];
+    if (callStatus.textContent !== label) callStatus.textContent = label;
+    showMenu();
+  }
   kbdBtn.classList.toggle("on", !chatBar.hidden);
 }
 
@@ -217,8 +232,9 @@ function setHud() {
   if (mode !== "play") {
     setMenuVisible(false);
     if (echoOn) void setEchoToy(false);
+    window.clearTimeout(pttTimer);
+    pttDown = pttHeld = false;
     voiceChat.stopListening();
-    voiceChat.interrupt();
     closeInput();
     syncChatBtn();
   }
@@ -333,14 +349,19 @@ void loadConfigAsync().then((c) => {
 });
 
 async function toggleListening() {
+  if (mode !== "play") return;
   pinMenuBriefly();
   if (voiceChat.isListening) {
     voiceChat.stopListening();
+    flashBubble("通话已结束", 1100);
     syncChatBtn();
     return;
   }
   if (echoOn) await setEchoToy(false);
-  await voiceChat.startListening();
+  if (mode !== "play") return;
+  const opening = voiceChat.startListening();
+  syncChatBtn();
+  await opening;
   syncChatBtn();
 }
 
@@ -435,7 +456,6 @@ async function setEchoToy(on: boolean) {
   }
 
   voiceChat.stopListening();
-  voiceChat.interrupt();
   syncChatBtn();
 
   try {
@@ -545,7 +565,8 @@ chatBtn.addEventListener("pointerdown", (e) => {
     /* ignore */
   }
   window.clearTimeout(pttTimer);
-  pttTimer = window.setTimeout(pttBegin, 260);
+  // 挂断按键不区分按压时长。
+  if (!voiceChat.isListening) pttTimer = window.setTimeout(pttBegin, 400);
 });
 
 function chatBtnRelease() {

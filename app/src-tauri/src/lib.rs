@@ -1,5 +1,6 @@
 mod hit;
 mod llm;
+mod stt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -496,7 +497,7 @@ pub fn run() {
             llm::llm_test,
             llm::llm_list_models,
             llm::stt_transcribe,
-            llm::tts_synthesize,
+
             llm::import_chatbox_config,
             llm::load_chat_history,
             llm::save_chat_history,

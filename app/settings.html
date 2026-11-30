@@ -20,20 +20,23 @@
     <div id="settings-root" class="settings">
       <header class="settings-head">
         <div class="settings-head-text">
-          <h1>Desk Pet</h1>
-          <p class="sub">点主题立刻换装。高级项收进下面。</p>
+          <h1>Desk Pet 设置</h1>
         </div>
         <canvas id="livePreview" class="live-preview" width="64" height="64" aria-label="当前形象预览"></canvas>
       </header>
 
-      <section class="field">
-        <label>主题</label>
-        <div id="themeGrid" class="theme-grid" role="listbox" aria-label="内置主题"></div>
-      </section>
+      <details class="panel" id="panelLlm" open>
+        <summary>语音对话</summary>
+        <div class="panel-body" id="llmBody"></div>
+      </details>
 
       <details class="panel" id="panelLook">
         <summary>外观</summary>
         <div class="panel-body">
+          <div class="field">
+            <label>主题</label>
+            <div id="themeGrid" class="theme-grid" role="listbox" aria-label="内置主题"></div>
+          </div>
           <div class="field">
             <label for="shape">形状</label>
             <select id="shape"></select>
@@ -89,7 +92,7 @@
         </div>
       </details>
 
-      <details class="panel" id="panelSound" open>
+      <details class="panel" id="panelSound">
         <summary>声音</summary>
         <div class="panel-body">
           <div class="field">
@@ -109,7 +112,7 @@
             </label>
             <p class="hint-inline">关掉就只剩静音互动；语音朗读不受影响</p>
           </div>
-          <p class="hint-inline">识别模型 / 朗读音色在下面「大模型」里调</p>
+
         </div>
       </details>
 
@@ -128,10 +131,6 @@
         </div>
       </details>
 
-      <details class="panel" id="panelLlm">
-        <summary>大模型</summary>
-        <div class="panel-body" id="llmBody"></div>
-      </details>
 
       <div class="actions">
         <button class="ghost" id="reset" type="button">恢复默认</button>

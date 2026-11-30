@@ -118,14 +118,22 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+function sttHint(error: unknown): string {
+  const message = errText(error);
+  if (message.startsWith("本机识别")) return message;
+  if (message.includes("语音识别已关闭")) return MSG_STT_OFF;
+  return "本机听写失败，请再说一次或使用键盘";
+}
+
 export class VoiceChat {
   private readonly opts: VoiceChatOptions;
+  private readonly micOwner = Symbol("voiceChat");
   private readonly tts = new TtsQueue();
   private history: ChatMessage[] = [];
   private turn: Turn | null = null;
   private state: VoiceChatState = "idle";
   private stateBeforeError: VoiceChatState = "idle";
-  private listening = false;
+  private call: Promise<boolean> | null = null;
   private pttActive = false;
   private inputSeq = 0;
   private disposed = false;
@@ -144,11 +152,17 @@ export class VoiceChat {
       }),
     );
     // 订阅一下，配置缓存才会随设置页的改动刷新
-    this.offs.push(onLlmConfigChanged(() => {}));
+    this.offs.push(this.tts.onError((hint) => this.cb(() => this.opts.onError?.(hint))));
+    this.offs.push(onLlmConfigChanged((cfg) => {
+      if (cfg.stt.mode === "off") {
+        if (this.isListening || this.pttActive || this.state === "transcribing") this.stopListening();
+        this.tts.cancel();
+      }
+    }));
     if (inTauri()) {
       void listen("chat-history-cleared", () => {
         this.history = [];
-      }).then((un) => this.offs.push(un));
+      }).then((un) => this.disposed ? un() : this.offs.push(un)).catch(() => {});
     }
     this.ready = this.init();
   }
@@ -157,7 +171,7 @@ export class VoiceChat {
     return this.state;
   }
   get isListening(): boolean {
-    return this.listening;
+    return this.call !== null;
   }
 
   /** 对话朗读音量 0~1（设置页「语音音量」） */
@@ -167,65 +181,81 @@ export class VoiceChat {
   }
   /** 当前是否有一轮对话在进行（识别/思考/朗读） */
   get isBusy(): boolean {
-    return this.turn !== null;
+    return this.turn !== null || this.state === "transcribing";
   }
 
   /* ---------- 对外接口 ---------- */
 
-  /** 开始持续监听（自动检测说话）。成功返回 true。 */
+  /** 从调用起 isListening 即为 true，可在等待权限期间挂断。成功打开才 resolve true。 */
   async startListening(): Promise<boolean> {
     if (this.disposed) return false;
-    await this.ready;
-    const cfg = getLlmConfig();
-    if (!this.checkReady(cfg, true)) return false;
+    if (this.call) return this.call;
+    this.discardManual();
     this.clearReleaseTimer();
-    try {
-      await startCapture(this.captureOptions(true));
-    } catch (e) {
-      this.reportError(`${errText(e)}。也可以直接打字和我聊天`);
-      return false;
-    }
-    this.listening = true;
-    if (!this.turn) this.setState("listening");
-    return true;
+    const opening: Promise<boolean> = this.ready.then(async () => {
+      if (this.call !== opening) return false;
+      if (!this.checkReady(getLlmConfig(), true)) {
+        this.call = null;
+        return false;
+      }
+      try {
+        await startCapture(this.captureOptions(true), this.micOwner);
+      } catch (e) {
+        if (this.call === opening) {
+          this.call = null;
+          this.reportError(`${errText(e)}。也可以直接打字和我聊天`);
+        }
+        return false;
+      }
+      if (this.call !== opening) return false;
+      if (this.isBusy) this.pauseCapture();
+      else this.setState("listening");
+      return true;
+    });
+    this.call = opening;
+    return opening;
   }
 
-  /** 停止监听并关闭麦克风；正在进行的回复不受影响。 */
+  /** 挂断：废弃迟到的输入，并停止本轮生成与朗读。 */
   stopListening(): void {
-    this.listening = false;
+    this.call = null;
     this.pttActive = false;
     this.inputSeq++;
-    stopCapture();
-    releaseCapture();
+    this.abortCurrent();
+    releaseCapture(this.micOwner);
     this.clearReleaseTimer();
-    if (!this.turn) this.setState("idle");
+    window.clearTimeout(this.errorTimer);
+    this.setState("idle");
   }
 
   /** 按住说话：按下。会打断正在进行的回复。 */
   async pushToTalkStart(): Promise<boolean> {
-    if (this.disposed) return false;
+    if (this.disposed || this.pttActive) return false;
+    const seq = ++this.inputSeq;
     this.pttActive = true;
     await this.ready;
     const cfg = getLlmConfig();
-    if (!this.pttActive) return false;
+    if (seq !== this.inputSeq || !this.pttActive) return false;
+    if (this.call && !(await this.call)) {
+      if (seq === this.inputSeq) this.pttActive = false;
+      return false;
+    }
+    if (seq !== this.inputSeq || !this.pttActive) return false;
     if (!this.checkReady(cfg, true)) {
       this.pttActive = false;
       return false;
     }
-    this.inputSeq++;
     this.abortCurrent();
     this.clearReleaseTimer();
     try {
-      if (!isCaptureRunning()) await startCapture(this.captureOptions(false));
+      if (!isCaptureRunning(this.micOwner)) await startCapture(this.captureOptions(false), this.micOwner);
     } catch (e) {
+      if (seq !== this.inputSeq || !this.pttActive) return false;
       this.pttActive = false;
       this.reportError(`${errText(e)}。也可以直接打字和我聊天`);
       return false;
     }
-    if (!this.pttActive) {
-      this.afterManual();
-      return false;
-    }
+    if (seq !== this.inputSeq || !this.pttActive || !isCaptureRunning(this.micOwner)) return false;
     beginManual();
     this.setState("hearing");
     return true;
@@ -235,7 +265,8 @@ export class VoiceChat {
   pushToTalkEnd(): void {
     if (!this.pttActive) return;
     this.pttActive = false;
-    if (!isManualRecording()) {
+    if (!isCaptureRunning(this.micOwner) || !isManualRecording()) {
+      if (!this.isListening) releaseCapture(this.micOwner);
       this.backToRest();
       return;
     }
@@ -252,12 +283,13 @@ export class VoiceChat {
   async sendText(text: string): Promise<void> {
     const t = text.trim();
     if (!t || this.disposed) return;
-    this.inputSeq++;
-    await this.startTurn(t);
+    this.discardManual();
+    await this.startTurn(t, ++this.inputSeq);
   }
 
   /** 打断：中止生成并停止朗读。 */
   interrupt(): void {
+    this.discardManual();
     this.inputSeq++;
     this.abortCurrent();
     this.resumeCapture();
@@ -275,16 +307,11 @@ export class VoiceChat {
 
   dispose(): void {
     if (this.disposed) return;
-    this.interrupt();
     this.disposed = true;
-    this.listening = false;
-    this.pttActive = false;
-    window.clearTimeout(this.errorTimer);
-    this.clearReleaseTimer();
+    this.stopListening();
+    this.state = "idle";
     for (const off of this.offs) off();
     this.offs.length = 0;
-    stopCapture();
-    releaseCapture();
   }
 
   /* ---------- 内部：初始化 / 状态 ---------- */
@@ -318,7 +345,7 @@ export class VoiceChat {
   }
 
   private restState(): VoiceChatState {
-    return this.listening ? "listening" : "idle";
+    return this.isListening ? "listening" : "idle";
   }
 
   private setState(s: VoiceChatState): void {
@@ -379,25 +406,35 @@ export class VoiceChat {
   }
 
   private pauseCapture(): void {
-    if (isCaptureRunning() && !isManualRecording()) vadPause();
+    if (!isManualRecording()) vadPause(this.micOwner);
   }
 
   private resumeCapture(): void {
-    if (this.listening && isCaptureRunning() && !isManualRecording()) {
-      vadResume(RESUME_COOLDOWN_MS);
+    if (this.isListening && !isManualRecording()) {
+      vadResume(RESUME_COOLDOWN_MS, this.micOwner);
+    }
+  }
+
+  private discardManual(): void {
+    if (!this.pttActive) return;
+    this.pttActive = false;
+    if (this.isListening) {
+      if (isCaptureRunning(this.micOwner)) endManual();
+    } else {
+      releaseCapture(this.micOwner);
     }
   }
 
   /** 按住说话结束后：监听中恢复自动检测，否则关掉采集图，稍后释放麦克风 */
   private afterManual(): void {
-    if (this.listening) {
-      vadResume(300);
+    if (this.isListening) {
+      vadResume(300, this.micOwner);
       return;
     }
-    stopCapture();
+    stopCapture(this.micOwner);
     this.clearReleaseTimer();
     this.releaseTimer = window.setTimeout(() => {
-      if (!this.listening && !this.pttActive) releaseCapture();
+      if (!this.isListening && !this.pttActive) releaseCapture(this.micOwner);
     }, MIC_RELEASE_DELAY_MS);
   }
 
@@ -415,36 +452,43 @@ export class VoiceChat {
       return;
     }
     const seq = ++this.inputSeq;
+    this.pauseCapture();
+    this.setState("transcribing");
     await this.ready;
+    if (seq !== this.inputSeq) return;
     const cfg = getLlmConfig();
     if (!this.checkReady(cfg, true)) {
       this.resumeCapture();
       return;
     }
-    if (!this.turn) this.setState("transcribing");
 
     let text = "";
     try {
       text = (await transcribeWav(samplesToWavBase64(samples, rate))).trim();
     } catch (e) {
       if (seq !== this.inputSeq) return;
-      this.reportError(`没听清，语音识别出错了：${errText(e)}。可以试试直接打字`);
+      this.reportError(sttHint(e));
       this.resumeCapture();
       return;
     }
     if (seq !== this.inputSeq || this.disposed) return;
     if (!text || isJunkTranscript(text)) {
+      this.resumeCapture();
       this.backToRest();
       return;
     }
-    await this.startTurn(text);
+    await this.startTurn(text, seq);
   }
 
-  private async startTurn(text: string): Promise<void> {
+  private async startTurn(text: string, seq: number): Promise<void> {
+    this.pauseCapture();
     await this.ready;
-    if (this.disposed) return;
+    if (seq !== this.inputSeq || this.disposed) return;
     const cfg = getLlmConfig();
-    if (!this.checkReady(cfg, false)) return;
+    if (!this.checkReady(cfg, false)) {
+      this.resumeCapture();
+      return;
+    }
 
     this.abortCurrent();
     const turn: Turn = {
@@ -479,8 +523,7 @@ export class VoiceChat {
       ...normalizeHistory(recent),
     ];
     this.tts.setOptions({
-      mode: cfg.tts.mode,
-      voiceName: cfg.tts.mode === "system" ? cfg.tts.voice : "",
+
       rate: kid ? 0.95 : 1.05,
       pitch: kid ? 1.2 : 1.0,
       volume: this.voiceVolume,
@@ -565,8 +608,7 @@ export class VoiceChat {
     }
     turn.spoken.push(clean);
     if (cfg.kidSafe) this.showVisible(turn, joinSentences(turn.spoken), false);
-    this.pauseCapture();
-    this.tts.enqueue(clean);
+    if (!turn.cancelled && getLlmConfig().stt.mode !== "off") this.tts.enqueue(clean);
   }
 
   private async speakFallback(turn: Turn, childName: string): Promise<void> {
@@ -576,8 +618,7 @@ export class VoiceChat {
     this.sendEmotion(turn, "neutral");
     this.showVisible(turn, line, true);
     this.commitAssistant(turn, line);
-    this.pauseCapture();
-    this.tts.enqueue(line);
+    if (!turn.cancelled && getLlmConfig().stt.mode !== "off") this.tts.enqueue(line);
     await this.tts.whenIdle();
     this.endTurn(turn);
   }

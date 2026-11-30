@@ -119,6 +119,20 @@ body.work-mode #hud {
   background: rgba(56, 189, 248, 0.34);
 }
 
+#call-status {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: #29303c;
+  color: white;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 #chat-btn {
   touch-action: none;
 }

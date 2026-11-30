@@ -17,8 +17,7 @@ export interface LlmProvider {
   modelOptions: string[];
 }
 
-export type SttMode = "provider" | "off";
-export type TtsMode = "system" | "provider";
+export type SttMode = "system" | "off";
 
 export interface LlmConfig {
   providers: LlmProvider[];
@@ -37,20 +36,7 @@ export interface LlmConfig {
   reasoningLevel: string;
   proxy: string;
   proxyEnabled: boolean;
-  stt: {
-    mode: SttMode;
-    /** 空串 = 用 activeProviderId */
-    providerId: string;
-    model: string;
-    language: string;
-  };
-  tts: {
-    mode: TtsMode;
-    /** 空串 = 用 activeProviderId */
-    providerId: string;
-    model: string;
-    voice: string;
-  };
+  stt: { mode: SttMode };
 }
 
 export const DEFAULT_LLM_CONFIG: LlmConfig = {
@@ -65,8 +51,7 @@ export const DEFAULT_LLM_CONFIG: LlmConfig = {
   reasoningLevel: "",
   proxy: "",
   proxyEnabled: false,
-  stt: { mode: "provider", providerId: "", model: "whisper-1", language: "zh" },
-  tts: { mode: "system", providerId: "", model: "gpt-4o-mini-tts", voice: "alloy" },
+  stt: { mode: "system" },
 };
 
 export interface ChatMessage {
@@ -107,7 +92,7 @@ export interface ChatboxImportResult {
  * - llm_test { provider: LlmProvider } -> string（模型的简短回复；provider.apiKey 若是掩码则用已存的）
  * - llm_list_models { provider: LlmProvider } -> string[]
  * - stt_transcribe { wavBase64: string } -> string
- * - tts_synthesize { text: string } -> string（base64 音频，mp3）
+
  * - import_chatbox_config { dir: string } -> ChatboxImportResult
  * - load_chat_history () -> ChatMessage[]
  * - save_chat_history { messages: ChatMessage[] } -> void
