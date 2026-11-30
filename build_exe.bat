@@ -70,7 +70,8 @@ if not exist "%BUILT_EXE%" (
 if not exist "%~dp0dist" mkdir "%~dp0dist"
 copy /Y "%BUILT_EXE%" "%~dp0dist\Desk Pet.exe" >nul
 if errorlevel 1 (
-    echo [WARN] 复制到 dist 失败，仍可使用源路径运行。
+    echo [ERROR] 无法更新 dist 中的桌宠。请从托盘退出旧版后重试。
+    exit /b 1
 ) else (
     echo Copied: "%~dp0dist\Desk Pet.exe"
 )
@@ -94,7 +95,7 @@ for %%F in (desk_pet_lib.dll libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.
 set "ICON_FILE=%CD%\src-tauri\icons\icon.ico"
 if not exist "%ICON_FILE%" set "ICON_FILE=%BUILT_EXE%"
 
-rem 快捷方式优先指向 release 完整产物（DLL 齐全）；dist 仅作便携拷贝
+rem 快捷方式与构建完成后的启动使用同一个目标。
 set "SHORTCUT_TARGET=%BUILT_EXE%"
 if exist "%~dp0dist\Desk Pet.exe" if exist "%~dp0dist\WebView2Loader.dll" (
     set "SHORTCUT_TARGET=%~dp0dist\Desk Pet.exe"
@@ -114,7 +115,7 @@ echo.
 echo Build complete: "%BUILT_EXE%"
 echo 总耗时: !SEC_ALL!s ^(工具链 !SEC_TOOL!s + 编译 !SEC_BUILD!s^)
 echo Starting Desk Pet...
-start "" "%BUILT_EXE%"
+start "" "%SHORTCUT_TARGET%"
 echo Started. 托盘图标左键切换陪玩/工作模式。
 pause
 exit /b 0
